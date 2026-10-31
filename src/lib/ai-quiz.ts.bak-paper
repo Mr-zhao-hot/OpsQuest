@@ -1,0 +1,261 @@
+/* ═══════════════════════════════════════════════════════════════
+   AI Quiz Generation Engine — Dynamic challenge creation
+   ═══════════════════════════════════════════════════════════════ */
+
+import type { PlatformId, ChallengeLevel } from "./platforms";
+
+// ─── Quiz Template Types ─────────────────────────────────────
+
+export interface QuizTemplate {
+  id: string;
+  platform: PlatformId;
+  scenario: string;
+  description: string;
+  requiredCommands: string[];
+  difficulty: 1 | 2 | 3 | 4 | 5;
+  context: string;
+}
+
+export interface AIConfig {
+  apiKey: string;
+  baseUrl: string;
+  model: string;
+}
+
+// ─── Predefined Scenario Templates ───────────────────────────
+
+export const quizTemplates: QuizTemplate[] = [
+  // Linux scenarios
+  { id: "lin-disk-full", platform: "linux", scenario: "磁盘空间不足", description: "服务器磁盘报警，需要排查并清理大文件", requiredCommands: ["df", "find", "rm", "du"], difficulty: 4, context: "生产服务器 /data 分区使用率超过 95%，应用开始报错" },
+  { id: "lin-service-down", platform: "linux", scenario: "服务无法启动", description: "nginx 服务启动失败，需要排查原因", requiredCommands: ["systemctl", "journalctl", "cat", "grep"], difficulty: 4, context: "网站无法访问，nginx 服务状态为 failed" },
+  { id: "lin-permission", platform: "linux", scenario: "权限问题", description: "用户无法访问某些文件", requiredCommands: ["ls", "chmod", "chown", "su"], difficulty: 3, context: "新员工 student 无法读取 /data 下的配置文件" },
+  { id: "lin-log-analysis", platform: "linux", scenario: "日志分析", description: "从大量日志中提取关键信息", requiredCommands: ["grep", "tail", "wc", "sort"], difficulty: 3, context: "需要从 nginx 访问日志中统计 404 错误数量" },
+  { id: "lin-user-mgmt", platform: "linux", scenario: "用户管理", description: "创建新用户并配置权限", requiredCommands: ["useradd", "passwd", "chmod", "chown"], difficulty: 3, context: "需要为新入职的运维工程师创建账号" },
+  { id: "lin-backup", platform: "linux", scenario: "备份恢复", description: "制定并执行备份策略", requiredCommands: ["tar", "cp", "cron", "find"], difficulty: 4, context: "需要对 /etc 和 /home 进行每日增量备份" },
+  { id: "lin-network", platform: "linux", scenario: "网络故障", description: "排查网络连接问题", requiredCommands: ["ip", "ss", "ping", "traceroute"], difficulty: 4, context: "服务器无法连接外部网络，但内网正常" },
+  { id: "lin-process", platform: "linux", scenario: "进程异常", description: "查找并处理异常进程", requiredCommands: ["ps", "top", "kill", "lsof"], difficulty: 3, context: "服务器 CPU 使用率突然飙升到 100%" },
+  { id: "lin-ssh-config", platform: "linux", scenario: "SSH 配置", description: "修改 SSH 安全配置", requiredCommands: ["cat", "vim", "systemctl", "chmod"], difficulty: 3, context: "安全审计要求修改 SSH 端口并禁用 root 登录" },
+  { id: "lin-disk-mount", platform: "linux", scenario: "磁盘挂载", description: "添加新磁盘并挂载使用", requiredCommands: ["fdisk", "mkfs", "mount", "fstab"], difficulty: 4, context: "服务器新增了一块 100GB 数据盘需要挂载到 /data" },
+
+  // Git scenarios
+  { id: "git-conflict", platform: "git", scenario: "合并冲突", description: "解决分支合并冲突", requiredCommands: ["git merge", "git status", "git add", "git commit"], difficulty: 4, context: "两个开发者同时修改了 app.js 的同一行" },
+  { id: "git-rollback", platform: "git", scenario: "版本回滚", description: "回滚到之前的稳定版本", requiredCommands: ["git log", "git revert", "git reset"], difficulty: 4, context: "新提交引入了严重 bug，需要紧急回滚" },
+  { id: "git-branch-strategy", platform: "git", scenario: "分支策略", description: "实施 GitFlow 分支策略", requiredCommands: ["git branch", "git switch", "git merge"], difficulty: 3, context: "团队需要规范化的分支管理流程" },
+  { id: "git-cherry-pick", platform: "git", scenario: "紧急修复", description: "从开发分支拣选紧急修复", requiredCommands: ["git cherry-pick", "git log", "git branch"], difficulty: 4, context: "main 分支需要紧急修复，但 fix 在 develop 分支上" },
+  { id: "git-bisect", platform: "git", scenario: "Bug 定位", description: "用 bisect 二分查找引入 bug 的提交", requiredCommands: ["git bisect", "git log", "git show"], difficulty: 5, context: "测试发现最近某个提交引入了回归 bug" },
+  { id: "git-submodule", platform: "git", scenario: "子模块管理", description: "管理项目依赖的子模块", requiredCommands: ["git submodule", "git clone", "git pull"], difficulty: 4, context: "项目依赖一个共享库，需要作为子模块引入" },
+  { id: "git-stash-workflow", platform: "git", scenario: "工作流中断", description: "临时切换分支处理紧急任务", requiredCommands: ["git stash", "git switch", "git stash pop"], difficulty: 3, context: "正在开发新功能时需要切换分支处理 hotfix" },
+  { id: "git-tag-release", platform: "git", scenario: "版本发布", description: "为发布版本打标签", requiredCommands: ["git tag", "git push", "git log"], difficulty: 2, context: "v2.0 版本准备发布，需要打标签" },
+
+  // Windows scenarios
+  { id: "win-service-fail", platform: "windows", scenario: "服务故障", description: "Windows 服务启动失败排查", requiredCommands: ["Get-Service", "Get-EventLog", "Start-Service"], difficulty: 4, context: "IIS 服务无法启动，网站无法访问" },
+  { id: "win-disk-cleanup", platform: "windows", scenario: "磁盘清理", description: "清理 Windows 临时文件释放空间", requiredCommands: ["Get-Volume", "Get-ChildItem", "Remove-Item"], difficulty: 3, context: "C 盘空间不足，需要清理不需要的文件" },
+  { id: "win-event-analysis", platform: "windows", scenario: "事件分析", description: "分析 Windows 事件日志", requiredCommands: ["Get-EventLog", "Get-WinEvent", "Select-String"], difficulty: 4, context: "服务器频繁蓝屏，需要从事件日志找原因" },
+  { id: "win-network-diag", platform: "windows", scenario: "网络诊断", description: "排查 Windows 网络问题", requiredCommands: ["Test-Connection", "Get-NetIPConfiguration", "Get-NetTCPConnection"], difficulty: 3, context: "服务器间歇性无法访问外部网站" },
+  { id: "win-perf-monitor", platform: "windows", scenario: "性能监控", description: "监控系统性能指标", requiredCommands: ["Get-Counter", "Get-Process", "Get-ComputerInfo"], difficulty: 4, context: "用户反馈应用响应缓慢" },
+  { id: "win-user-admin", platform: "windows", scenario: "用户管理", description: "管理本地用户和组", requiredCommands: ["Get-LocalUser", "Get-LocalGroup", "New-LocalUser"], difficulty: 3, context: "需要创建新的管理员账号" },
+  { id: "win-firewall", platform: "windows", scenario: "防火墙配置", description: "配置 Windows 防火墙规则", requiredCommands: ["Get-NetFirewallRule", "New-NetFirewallRule"], difficulty: 4, context: "需要开放特定端口允许外部访问" },
+  { id: "win-scheduled-task", platform: "windows", scenario: "计划任务", description: "创建自动化计划任务", requiredCommands: ["Get-ScheduledTask", "Register-ScheduledTask"], difficulty: 3, context: "需要每天凌晨自动备份数据库" },
+
+  // Docker scenarios
+  { id: "docker-deploy", platform: "docker", scenario: "应用部署", description: "部署完整的微服务应用", requiredCommands: ["docker build", "docker run", "docker network", "docker volume"], difficulty: 5, context: "需要部署前端、后端、数据库三个容器" },
+  { id: "docker-debug", platform: "docker", scenario: "容器调试", description: "排查容器运行异常", requiredCommands: ["docker logs", "docker exec", "docker inspect", "docker stats"], difficulty: 4, context: "容器启动后立即退出，需要排查原因" },
+  { id: "docker-cleanup", platform: "docker", scenario: "资源清理", description: "清理 Docker 无用资源", requiredCommands: ["docker system df", "docker system prune", "docker rmi"], difficulty: 3, context: "服务器磁盘空间不足，Docker 占用了大量空间" },
+  { id: "docker-network", platform: "docker", scenario: "网络隔离", description: "实现容器间网络隔离", requiredCommands: ["docker network create", "docker run --network", "docker network inspect"], difficulty: 4, context: "需要将前端和后端容器放在不同网络中" },
+  { id: "docker-compose-deploy", platform: "docker", scenario: "Compose 部署", description: "用 Docker Compose 部署多服务", requiredCommands: ["docker compose up", "docker compose ps", "docker compose logs"], difficulty: 4, context: "使用 docker-compose.yml 部署完整应用栈" },
+  { id: "docker-volume-mgmt", platform: "docker", scenario: "数据持久化", description: "管理容器数据持久化", requiredCommands: ["docker volume create", "docker run -v", "docker volume inspect"], difficulty: 3, context: "数据库容器需要持久化存储数据" },
+  { id: "docker-security", platform: "docker", scenario: "安全加固", description: "加固容器安全配置", requiredCommands: ["docker run --read-only", "docker run --user", "docker inspect"], difficulty: 4, context: "安全审计要求容器以非 root 用户运行" },
+  { id: "docker-swarm", platform: "docker", scenario: "集群管理", description: "管理 Docker Swarm 集群", requiredCommands: ["docker swarm init", "docker service create", "docker service ls"], difficulty: 5, context: "需要将应用扩展到多个节点运行" },
+];
+
+// ─── AI Configuration Management ─────────────────────────────
+
+const STORAGE_KEY = "ops-center-ai-config";
+
+/** 没有配置时的默认值（同一个对象引用，给 useSyncExternalStore 当快照用） */
+export const EMPTY_AI_CONFIG: AIConfig = { apiKey: "", baseUrl: "", model: "gpt-4o-mini" };
+
+/** 配置变化事件：设置页保存后通知所有读配置的界面 */
+export const AI_CONFIG_EVENT = "ops-center-ai-config-change";
+
+export function loadAIConfig(): AIConfig {
+  if (typeof window === "undefined") return EMPTY_AI_CONFIG;
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved) return JSON.parse(saved);
+  } catch {}
+  return EMPTY_AI_CONFIG;
+}
+
+export function saveAIConfig(config: AIConfig): void {
+  if (typeof window === "undefined") return;
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+  window.dispatchEvent(new Event(AI_CONFIG_EVENT));
+}
+
+/** useSyncExternalStore 要求快照引用稳定，所以解析结果缓存起来 */
+let cachedSnapshot: AIConfig = EMPTY_AI_CONFIG;
+let cachedRaw: string | null = null;
+
+export function getAIConfigSnapshot(): AIConfig {
+  const raw = localStorage.getItem(STORAGE_KEY);
+  if (raw !== cachedRaw) {
+    cachedRaw = raw;
+    cachedSnapshot = loadAIConfig();
+  }
+  return cachedSnapshot;
+}
+
+export function subscribeAIConfig(onChange: () => void): () => void {
+  window.addEventListener(AI_CONFIG_EVENT, onChange);
+  window.addEventListener("storage", onChange);
+  return () => {
+    window.removeEventListener(AI_CONFIG_EVENT, onChange);
+    window.removeEventListener("storage", onChange);
+  };
+}
+
+export function isAIConfigured(): boolean {
+  const config = loadAIConfig();
+  return Boolean(config.apiKey && config.baseUrl);
+}
+
+// ─── AI Quiz Generation ──────────────────────────────────────
+
+export async function generateQuiz(
+  platform: PlatformId,
+  difficulty: 1 | 2 | 3 | 4 | 5,
+  customScenario?: string,
+): Promise<ChallengeLevel | null> {
+  const config = loadAIConfig();
+  if (!config.apiKey || !config.baseUrl) {
+    throw new Error("请先在设置中配置 AI API Key 和 Base URL");
+  }
+
+  // Pick a random template for the platform/difficulty
+  const matchingTemplates = quizTemplates.filter(
+    t => t.platform === platform && Math.abs(t.difficulty - difficulty) <= 1
+  );
+  const template = customScenario
+    ? { ...matchingTemplates[0] || quizTemplates[0], scenario: customScenario }
+    : matchingTemplates[Math.floor(Math.random() * matchingTemplates.length)] || quizTemplates[0];
+
+  const prompt = `你是一个运维培训系统的出题专家。请根据以下场景生成一个命令行挑战关卡。
+
+平台: ${platform}
+难度: ${difficulty}/5
+场景: ${template.scenario}
+描述: ${template.description}
+上下文: ${template.context}
+必须包含的命令: ${template.requiredCommands.join(", ")}
+
+请严格按以下 JSON 格式返回（不要返回其他内容）：
+{
+  "title": "关卡标题",
+  "subtitle": "一句话描述",
+  "difficulty": ${difficulty},
+  "icon": "一个emoji图标",
+  "steps": [
+    {
+      "id": "step-1",
+      "title": "步骤标题",
+      "prompt": "完成后显示的教学说明",
+      "hint": "给用户的提示",
+      "command": "期望的命令",
+      "action": "action-tag"
+    }
+  ]
+}
+
+要求：
+1. 生成 3-6 个步骤
+2. 每个步骤的 command 必须是 ${platform} 平台支持的命令
+3. 步骤之间有逻辑递进关系
+4. prompt 中包含教学性的解释
+5. hint 给出明确的命令提示
+6. difficulty 必须是 ${difficulty}`;
+
+  const response = await fetch(`${config.baseUrl}/chat/completions`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": `Bearer ${config.apiKey}`,
+    },
+    body: JSON.stringify({
+      model: config.model,
+      messages: [{ role: "user", content: prompt }],
+      temperature: 0.8,
+      max_tokens: 2000,
+    }),
+  });
+
+  if (!response.ok) {
+    throw new Error(`AI API 请求失败: ${response.status} ${response.statusText}`);
+  }
+
+  const data = await response.json();
+  const content = data.choices?.[0]?.message?.content || "";
+
+  // Extract JSON from response
+  const jsonMatch = content.match(/\{[\s\S]*\}/);
+  if (!jsonMatch) {
+    throw new Error("AI 返回的内容不是有效的 JSON");
+  }
+
+  const parsed = JSON.parse(jsonMatch[0]);
+
+  // Validate and construct ChallengeLevel
+  return {
+    id: Date.now(),
+    title: parsed.title || template.scenario,
+    subtitle: parsed.subtitle || template.description,
+    difficulty: (parsed.difficulty || difficulty) as 1 | 2 | 3 | 4 | 5,
+    icon: parsed.icon || "🤖",
+    steps: (parsed.steps || []).map((s: { id: string; title: string; prompt: string; hint: string; command: string; action: string }, i: number) => ({
+      id: s.id || `ai-step-${i + 1}`,
+      title: s.title || `步骤 ${i + 1}`,
+      prompt: s.prompt || "",
+      hint: s.hint || s.command || "",
+      command: s.command || "",
+      action: s.action || `ai-step-${i + 1}`,
+    })),
+  };
+}
+
+export async function testAIConnection(): Promise<{ success: boolean; message: string }> {
+  const config = loadAIConfig();
+  if (!config.apiKey || !config.baseUrl) {
+    return { success: false, message: "请先填写 API Key 和 Base URL" };
+  }
+  try {
+    const response = await fetch(`${config.baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${config.apiKey}`,
+      },
+      body: JSON.stringify({
+        model: config.model,
+        messages: [{ role: "user", content: "ping" }],
+        max_tokens: 10,
+      }),
+    });
+    if (!response.ok) return { success: false, message: `HTTP ${response.status}: ${response.statusText}` };
+    return { success: true, message: "连接成功！AI 出题功能已就绪。" };
+  } catch (e) {
+    return { success: false, message: `连接失败: ${e instanceof Error ? e.message : "未知错误"}` };
+  }
+}
+
+// ─── Random template selection for offline mode ──────────────
+
+export function getRandomTemplate(platform: PlatformId, difficulty?: number): QuizTemplate {
+  const filtered = quizTemplates.filter(
+    t => t.platform === platform && (difficulty === undefined || Math.abs(t.difficulty - difficulty) <= 1)
+  );
+  return filtered[Math.floor(Math.random() * filtered.length)] || quizTemplates[0];
+}
+
+export function getTemplatesByPlatform(platform: PlatformId): QuizTemplate[] {
+  return quizTemplates.filter(t => t.platform === platform);
+}

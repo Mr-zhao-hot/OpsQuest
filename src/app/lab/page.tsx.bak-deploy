@@ -1,0 +1,96 @@
+"use client";
+
+import { Suspense, useCallback, useState } from "react";
+import { useSearchParams, useRouter } from "next/navigation";
+import LabShell from "@/components/lab/LabShell";
+import TargetPicker from "@/components/lab/TargetPicker";
+import { findGitTarget, findTargetByLevel, targetLevels, type GitTarget } from "@/lib/git-targets";
+import { levelsByPlatform, type PlatformId } from "@/lib/platforms";
+
+export default function LabPage() {
+  return <Suspense fallback={<div className="min-h-screen bg-[#000]" />}><LabContent /></Suspense>;
+}
+
+function LabContent() {
+  const params = useSearchParams();
+  const router = useRouter();
+  const rawPlatform = params.get("platform") || "linux";
+  const platform: PlatformId = ["linux", "git", "windows", "docker"].includes(rawPlatform) ? rawPlatform as PlatformId : "linux";
+  const mode = params.get("mode") === "sandbox" ? "sandbox" : "quest";
+  const urlLevelId = Number(params.get("level") || 0);
+  // 目标从 URL 里来；闯关大厅直接点某一关（带 level）时，按这一关反查它属于哪个目标
+  const target = platform === "git"
+    ? findGitTarget(params.get("target")) ?? (urlLevelId ? findTargetByLevel(urlLevelId) : null)
+    : null;
+
+  // Git 闯关：先选训练目标，选完才进命令行
+  if (platform === "git" && mode === "quest" && !target) {
+    return (
+      <TargetPicker
+        onBack={() => router.push("/challenges")}
+        onSandbox={() => router.push("/lab?platform=git&mode=sandbox")}
+        onPick={(targetId) => router.push(`/lab?platform=git&mode=quest&target=${targetId}`)}
+      />
+    );
+  }
+
+  return (
+    <ShellStage
+      key={`${platform}-${target?.id ?? "all"}-${mode}-${urlLevelId}`}
+      platform={platform}
+      mode={mode}
+      target={target}
+      initialLevelId={urlLevelId}
+    />
+  );
+}
+
+/** 命令行阶段：一个训练目标 = 一个独立的舞台（换目标 / 换关卡都整块重来，环境互不污染） */
+function ShellStage({ platform, mode, target, initialLevelId }: {
+  platform: PlatformId;
+  mode: "quest" | "sandbox";
+  target: GitTarget | null;
+  initialLevelId: number;
+}) {
+  const router = useRouter();
+  // 目标内的关卡池：选了目标就只在这个池子里走，「下一关」不会跳到目标外面
+  const pool = target ? targetLevels(target) : undefined;
+  const levels = pool?.length ? pool : levelsByPlatform[platform];
+  const [currentLevelId, setCurrentLevelId] = useState(
+    () => (levels.some((item) => item.id === initialLevelId) ? initialLevelId : levels[0].id),
+  );
+  const currentLevel = levels.find((item) => item.id === currentLevelId) || levels[0];
+  const query = `platform=${platform}&mode=quest${target ? `&target=${target.id}` : ""}`;
+
+  const handleNextLevel = useCallback(() => {
+    const currentIndex = levels.findIndex((item) => item.id === currentLevelId);
+    if (currentIndex < levels.length - 1) {
+      const next = levels[currentIndex + 1];
+      setCurrentLevelId(next.id);
+      router.replace(`/lab?${query}&level=${next.id}`, { scroll: false });
+    }
+  }, [currentLevelId, levels, query, router]);
+
+  const handleSelectLevel = useCallback((levelId: number) => {
+    setCurrentLevelId(levelId);
+    router.replace(`/lab?${query}&level=${levelId}`, { scroll: false });
+  }, [query, router]);
+
+  const handleBack = useCallback(() => {
+    // Git 选了目标：返回＝回到目标卡重新选；其它情况回关卡大厅
+    router.push(target ? `/lab?platform=${platform}&mode=${mode}` : "/challenges");
+  }, [router, target, platform, mode]);
+
+  return (
+    <LabShell
+      platform={platform}
+      mode={mode}
+      level={mode === "quest" ? currentLevel : undefined}
+      levelPool={pool}
+      poolLabel={target?.name}
+      onSelectLevel={handleSelectLevel}
+      onBack={handleBack}
+      onNextLevel={handleNextLevel}
+    />
+  );
+}

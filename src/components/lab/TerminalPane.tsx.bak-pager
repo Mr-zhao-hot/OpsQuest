@@ -1,0 +1,300 @@
+"use client";
+
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { commandsStartingWith, completePath, longestCommonPrefix, suggestSimilar } from "@/lib/tab-completion";
+import { getNode, resolvePath } from "@/lib/linux-fs";
+import type { PlatformId, ShellLine, ShellState } from "@/lib/platforms";
+
+const TONE_CLASS: Record<string, string> = {
+  normal: "lab-t-normal",
+  success: "lab-t-success",
+  error: "lab-t-error",
+  // 内容本身像错误的行（grep 到的 error 日志、合并冲突）：一样红字，但不属于「命令敲错了」
+  alert: "lab-t-error",
+  warn: "lab-t-warn",
+  info: "lab-t-info",
+};
+
+/** Tab 补全的候选，显示在输入行上方（就相当于 bash 把候选铺在提示符上面） */
+type Candidate = { name: string; desc?: string };
+
+export type TerminalPaneHandle = {
+  focus: () => void;
+  /** 把命令填进输入框（不执行），让学生自己按回车 */
+  fill: (command: string) => void;
+};
+
+interface Props {
+  platform: PlatformId;
+  title: string;
+  prompt: string;
+  lines: ShellLine[];
+  shellState: ShellState;
+  /** 每失败一次 +1，用于触发抖动 */
+  shakeToken: number;
+  onCommand: (command: string) => void;
+  /** 非空时终端进入「等密码」模式：输入被掩码，回车提交 */
+  awaitingPassword?: { target: string } | null;
+  onPassword?: (password: string) => void;
+  onPasswordCancel?: () => void;
+  /** vim 打开中："open" = 普通模式（只能敲 :命令 或 i 进入插入），"insert" = 插入模式（Enter 入缓冲、Esc 结束） */
+  vimMode?: "open" | "insert" | null;
+  /** 插入模式里按 Enter：这一行进 vim 缓冲区 */
+  onVimLine?: (text: string) => void;
+  /** 插入模式里按 Esc：还没回车的那半行也一并收进去，结束插入 */
+  onVimEscape?: (pendingLine: string) => void;
+  onHint?: () => void;
+  hintLabel?: string;
+  /** 已经用过提示，按钮变成另一种颜色 */
+  hintUsed?: boolean;
+  footerNote?: string;
+  opsCount: number;
+}
+
+const TerminalPane = forwardRef<TerminalPaneHandle, Props>(function TerminalPane(
+  {
+    platform, title, prompt, lines, shellState, shakeToken, onCommand,
+    awaitingPassword, onPassword, onPasswordCancel, vimMode, onVimLine, onVimEscape,
+    onHint, hintLabel = "💡 提示我", hintUsed, footerNote, opsCount,
+  },
+  ref,
+) {
+  const [input, setInput] = useState("");
+  const [history, setHistory] = useState<string[]>([]);
+  const [historyIndex, setHistoryIndex] = useState(-1);
+  const [candidates, setCandidates] = useState<Candidate[] | null>(null);
+  const [shaking, setShaking] = useState(false);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const passwordMode = !!awaitingPassword;
+
+  // 敲错命令名时给个建议：真机 Ubuntu 的 command-not-found 会把类似的名字列出来。
+  // 这句提示不进终端输出流（那里只该有命令和它真实的输出），只显示在底栏。
+  const typoSuggestion = useMemo(() => {
+    const last = lines[lines.length - 1];
+    const hit = last && /^bash: (\S+): command not found$/.exec(last.text);
+    return hit ? suggestSimilar(hit[1], platform) : null;
+  }, [lines, platform]);
+
+  useImperativeHandle(ref, () => ({
+    focus: () => inputRef.current?.focus(),
+    fill: (command: string) => {
+      setInput(command);
+      setCandidates(null);
+      inputRef.current?.focus();
+    },
+  }), []);
+
+  useEffect(() => { inputRef.current?.focus(); }, []);
+  useEffect(() => {
+    if (bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollHeight;
+  }, [lines]);
+
+  useEffect(() => {
+    if (!shakeToken) return;
+    setShaking(true);
+    const timer = setTimeout(() => setShaking(false), 380);
+    return () => clearTimeout(timer);
+  }, [shakeToken]);
+
+  const submit = useCallback(() => {
+    const command = input.trim();
+    if (passwordMode) return; // 密码模式走 submitPassword
+    if (!command) return;
+    setInput("");
+    setCandidates(null);
+    setHistory((prev) => [...prev, command]);
+    setHistoryIndex(-1);
+    onCommand(command);
+    requestAnimationFrame(() => inputRef.current?.focus());
+  }, [input, onCommand, passwordMode]);
+
+  const submitPassword = useCallback(() => {
+    const value = input;
+    setInput("");
+    setCandidates(null);
+    onPassword?.(value);
+    requestAnimationFrame(() => inputRef.current?.focus());
+  }, [input, onPassword]);
+
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (passwordMode) {
+      if (event.key === "Enter") { event.preventDefault(); submitPassword(); return; }
+      if (event.key === "Escape" || (event.key === "c" && event.ctrlKey)) {
+        event.preventDefault();
+        setInput("");
+        onPasswordCancel?.();
+      }
+      return;
+    }
+    // vim 插入模式：Enter = 把这一行收进缓冲区并换行，Esc = 结束插入；没有历史和补全
+    if (vimMode === "insert") {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        const value = input;
+        setInput("");
+        onVimLine?.(value);
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        const value = input;
+        setInput("");
+        onVimEscape?.(value);
+        return;
+      }
+      return; // 其余按键交给 input 自己编辑（ArrowUp 之类也不再翻历史）
+    }
+    if (event.key === "Enter") { event.preventDefault(); submit(); return; }
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      if (!history.length) return;
+      const next = historyIndex < 0 ? history.length - 1 : Math.max(0, historyIndex - 1);
+      setHistoryIndex(next);
+      setInput(history[next]);
+      return;
+    }
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      if (historyIndex < 0) return;
+      const next = historyIndex + 1;
+      if (next >= history.length) { setHistoryIndex(-1); setInput(""); }
+      else { setHistoryIndex(next); setInput(history[next]); }
+      return;
+    }
+    if (event.key === "Tab") {
+      event.preventDefault();
+      const parts = input.split(/\s+/);
+
+      // 命令名：候选唯一就直接补上，多个就先补到公共前缀，再按一次才铺候选（真机 bash 的两阶段）。
+      // git / docker 的命令本身带空格（git commit -m），所以整串前缀先去表里找一遍，
+      // 找不到再按路径补全 —— 真机 git-bash 也是先补 git 子命令。
+      const typed = input.trimEnd();
+      if (typed) {
+        const infos = commandsStartingWith(typed, platform);
+        if (infos.length === 1) { setInput(`${infos[0].name} `); setCandidates(null); return; }
+        if (infos.length > 1) {
+          const common = longestCommonPrefix(infos.map((info) => info.name));
+          if (common.length > typed.length) { setInput(common); setCandidates(null); return; }
+          setCandidates(infos.map((info) => ({ name: info.name, desc: info.desc })));
+          return;
+        }
+      }
+      if (parts.length <= 1) { setCandidates(null); return; }
+
+      // 参数：路径补全，同样是两阶段
+      const prefix = parts[parts.length - 1];
+      const home = shellState.users?.[shellState.currentUser || "student"]?.home || "/home/student";
+      const hits = completePath(
+        prefix,
+        shellState.cwd,
+        home,
+        (path: string) => (shellState.linuxFs ? getNode(shellState.linuxFs, path) : null),
+        (cwd: string, target: string, h: string) => resolvePath(cwd, target, h),
+      );
+      if (!hits.length) { setCandidates(null); return; }
+      if (hits.length === 1) { parts[parts.length - 1] = hits[0]; setInput(parts.join(" ")); setCandidates(null); return; }
+      const common = longestCommonPrefix(hits);
+      if (common.length > prefix.length) {
+        parts[parts.length - 1] = common;
+        setInput(parts.join(" "));
+        setCandidates(null);
+        return;
+      }
+      setCandidates(hits.map((name) => ({ name })));
+    }
+  };
+
+  return (
+    <section className={`lab-terminal ${shaking ? "lab-shake" : ""}`}>
+      <div className="lab-term-bar">
+        <span className="lab-dot" style={{ background: "#ff5f57" }} />
+        <span className="lab-dot" style={{ background: "#febc2e" }} />
+        <span className="lab-dot" style={{ background: "#28c840" }} />
+        <span className="lab-term-title">{title} — {platform === "windows" ? "powershell" : platform === "git" ? "git-bash" : "bash"}</span>
+        {onHint && (
+          <button
+            className="lab-btn-hint"
+            style={hintUsed ? { color: "var(--lab-dim)", background: "transparent", borderColor: "var(--lab-border)" } : undefined}
+            onClick={onHint}
+          >
+            {hintLabel}
+          </button>
+        )}
+      </div>
+
+      <div className="lab-term-body" ref={bodyRef} onClick={() => inputRef.current?.focus()}>
+        {lines.map((line, index) => (
+          <div key={`${index}-${line.text.slice(0, 24)}`} className={`lab-line ${TONE_CLASS[line.tone || "normal"]}`}>
+            {line.prompt
+              ? <>
+                  <span className="lab-prompt">{line.prompt}</span>
+                  <span className="lab-cmd"> {line.text}</span>
+                </>
+              : (line.text || "\u00a0")}
+          </div>
+        ))}
+
+        {candidates && (
+          <div className="lab-completion">
+            <div className="lab-completion-title">possible completions:</div>
+            {candidates.map((item) => (
+              <div key={item.name}>
+                <span className="nm">{item.name}</span>
+                {item.desc ? <span className="ds">{item.desc}</span> : null}
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div className="lab-input-row">
+          <span className="lab-prompt" style={passwordMode ? { color: "var(--lab-yellow, #febc2e)" } : undefined}>
+            {passwordMode ? "Password:" : prompt}
+          </span>
+          {vimMode === "insert" && <span className="lab-vim-insert-badge">-- INSERT --</span>}
+          <input
+            ref={inputRef}
+            className="lab-input"
+            type={passwordMode ? "password" : "text"}
+            value={input}
+            onChange={(event) => { setInput(event.target.value); setCandidates(null); }}
+            onKeyDown={handleKeyDown}
+            spellCheck={false}
+            autoComplete="off"
+            placeholder={passwordMode
+              ? `Password for ${awaitingPassword?.target} (offline demo password: linuxquest) · Esc to cancel`
+              : vimMode === "insert"
+                ? "typing text into the file… Enter = new line · Esc = stop inserting"
+                : vimMode === "open"
+                  ? "vim: i to insert · :wq save & quit · :q! discard"
+                  : "Type a command and press Enter…"}
+          />
+        </div>
+      </div>
+
+      <div className="lab-term-foot">
+        <span>
+          {passwordMode
+            ? "🔒 input hidden · Esc to cancel"
+            : vimMode === "insert"
+              ? "vim 插入模式 · Enter 换行 · Esc 结束输入（之后 :wq 保存）"
+              : vimMode === "open"
+                ? "vim 已打开 · i 输入内容 · :wq 保存退出 · :q! 放弃"
+                : typoSuggestion
+                  ? <>command not found — did you mean <b style={{ color: "var(--lab-cyan)" }}>{typoSuggestion}</b>? (Tab to complete)</>
+                  : "↑↓ history · Tab completion · Enter to run"}
+        </span>
+        <span style={{ display: "flex", gap: 10, alignItems: "center" }}>
+          {platform === "linux" && (
+            <span style={{ color: "var(--lab-dim, #6b7c93)", fontSize: 11.5 }}>
+              🔒 Offline demo password: linuxquest (not a real system password)
+            </span>
+          )}
+          <span>{footerNote ? `${footerNote} · ` : ""}{opsCount} ops</span>
+        </span>
+      </div>
+    </section>
+  );
+});
+
+export default TerminalPane;

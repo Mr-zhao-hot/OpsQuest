@@ -1,0 +1,269 @@
+/* ═══════════════════════════════════════════════════════════════
+   命令速查手册 —— 学生「想不起来再看」的参考区
+   设计原则：手册放在折叠区，默认不展开；
+   展开只给「语法 + 例子」，不给当前任务的答案。
+   ═══════════════════════════════════════════════════════════════ */
+
+import type { PlatformId } from "./platforms";
+
+export type GuideItem = { cmd: string; desc: string; example?: string };
+export type GuideCategory = { category: string; items: GuideItem[] };
+
+const linuxGuide: GuideCategory[] = [
+  { category: "📁 文件与目录", items: [
+    { cmd: "pwd", desc: "显示当前所在目录", example: "pwd" },
+    { cmd: "ls [-a] [-l] [-h]", desc: "列出目录内容；-a 连隐藏文件一起列（.env 这种），-l 给详细信息（大小是精确字节），-h 把字节换成人读的 K/M/G（1932735283 → 1.8G）", example: "ls -lah" },
+    { cmd: "cd 目录", desc: "切换目录：/ 根、.. 上一级、- 上次目录、~ 家目录", example: "cd /  cd ..  cd -  cd ~" },
+    { cmd: "mkdir [-p] 目录", desc: "创建目录；-p 一次创建多级", example: "mkdir -p projects/src/utils" },
+    { cmd: "touch 文件", desc: "创建空文件（或更新时间戳）", example: "touch notes.txt" },
+    { cmd: "cp [-r] [-v] 源 目标", desc: "复制；目标为目录时加 -r，-v 让每条复制都说一声 'a' -> 'b'", example: "cp -v a.txt backup/" },
+    { cmd: "mv 源 目标", desc: "移动 / 重命名（具体做了什么，加 -v 才看得见）", example: "mv old.txt new.txt" },
+    { cmd: "rm [-rf] 目标", desc: "删除；-r 递归 -f 强制（⚠️ 不进回收站）。-f 的关键作用是「文件不存在也不报错」——脚本里敢反复删同一个名字就靠它", example: "rm -rf temp/" },
+    { cmd: "ln -s 目标 链接名", desc: "创建软链接（快捷方式）", example: "ln -s /home/student/a.txt link" },
+  ]},
+  { category: "👀 查看内容", items: [
+    { cmd: "cat [-n] 文件", desc: "查看全部内容；-n 带行号", example: "cat -n /etc/hosts" },
+    { cmd: "head -n N / -c N 文件", desc: "看开头 N 行（默认 10）；-c 换成按字节数取（-c 100 就是头 100 个字节）", example: "head -n 3 app.log" },
+    { cmd: "tail -n N / -c N 文件", desc: "看结尾 N 行；-c 按字节取", example: "tail -n 20 app.log" },
+    { cmd: "tail -f 文件", desc: "实时跟踪新内容（Ctrl+C 退出）—— f 是 follow，日志排障的看家本领", example: "tail -f /var/log/syslog" },
+    { cmd: "wc [-l] [-w] [-c] 文件", desc: "数文件：-l 行数、-w 词数、-c 字节数（一个 200 行的日志可能有一万多字节，行数和字节数是两个世界）", example: "wc -l app.log" },
+    { cmd: "less / more 文件", desc: "分页查看大文件：空格/f 下一页 · b 上一页 · j/k 上下行 · g/G 跳到开头/末尾 · /词 搜索 · n 下一个命中 · h 看它认哪些键 · q 退出；more 少了 k / g / G（按了没反应），所以看日志一律用 less", example: "less /var/log/syslog" },
+    { cmd: "vim 文件", desc: "编辑器：i 进入编辑 / Esc 退出编辑 / :wq 保存退出 / :q! 不保存退出", example: "vim config.conf" },
+    { cmd: "echo 文本", desc: "打印文本，常配合重定向写文件", example: "echo hello > a.txt" },
+  ]},
+  { category: "🔁 重定向与管道", items: [
+    { cmd: "命令 > 文件", desc: "覆盖写入（原内容清空）", example: "grep error app.log > errors.txt" },
+    { cmd: "命令 >> 文件", desc: "追加到末尾（不动原内容）", example: "echo 完成 >> notes.txt" },
+    { cmd: "命令A | 命令B", desc: "管道：A 的输出当作 B 的输入", example: "ps aux | grep nginx" },
+  ]},
+  { category: "🔍 搜索查找", items: [
+    { cmd: "grep [-in] [-c] [-l] [-v] [-w] 关键词 文件", desc: "文本搜索；-i 忽略大小写，-n 显示行号，-c 只报命中几行，-l 只报哪些文件里有，-v 反选（不匹配的行），-w 整词匹配", example: "grep -c ERROR app.log" },
+    { cmd: "find 路径 -name 名称", desc: "按名称找文件，支持 * 通配", example: "find / -name \"*.log\"" },
+    { cmd: "find 路径 -type d", desc: "按类型找：d 目录，f 文件", example: "find /home -type d" },
+    { cmd: "find 路径 -size +100M", desc: "按大小找（+ 大于 / - 小于）", example: "find /var -size +100M" },
+  ]},
+  { category: "🔐 权限与用户", items: [
+    { cmd: "chmod +x 文件", desc: "给文件加执行权限（脚本必备）", example: "chmod +x deploy.sh" },
+    { cmd: "chmod 644/755 文件", desc: "数字法：r=4 w=2 x=1，三组分别是 所有者/组/其他人", example: "chmod 755 run.sh" },
+    { cmd: "chown 用户:组 文件", desc: "修改所有者（需要 root）", example: "sudo chown root:root a.txt" },
+    { cmd: "sudo 命令", desc: "以管理员身份执行一次命令", example: "sudo systemctl restart nginx" },
+    { cmd: "su - 用户", desc: "切换到指定用户（su - root 切管理员）", example: "su - root" },
+    { cmd: "ls -l", desc: "查看权限与所有者：-rw-r--r-- 1 student student ...", example: "ls -l /etc/hosts" },
+  ]},
+  { category: "⚙️ 服务管理 systemctl", items: [
+    { cmd: "systemctl status 服务", desc: "查看服务状态（是否 active/running）", example: "systemctl status nginx" },
+    { cmd: "systemctl start/stop 服务", desc: "启动 / 停止服务", example: "sudo systemctl start nginx" },
+    { cmd: "systemctl restart 服务", desc: "重启服务（改了配置后要用它）", example: "sudo systemctl restart nginx" },
+    { cmd: "systemctl enable 服务", desc: "设置开机自启", example: "sudo systemctl enable nginx" },
+    { cmd: "systemctl is-enabled 服务", desc: "查询是否已设置自启", example: "systemctl is-enabled crond" },
+  ]},
+  { category: "⏰ 定时任务 crontab", items: [
+    { cmd: "crontab -l", desc: "查看当前用户的定时任务", example: "crontab -l" },
+    { cmd: "crontab -e", desc: "编辑定时任务（打开 vim）", example: "crontab -e" },
+    { cmd: "cron 表达式", desc: "分 时 日 月 周 命令", example: "0 2 * * * cmd（每天2点）\n*/5 * * * * cmd（每5分钟）" },
+  ]},
+  { category: "📦 打包压缩 tar", items: [
+    { cmd: "tar -zcvf 包.tar.gz 目录", desc: "压缩：z=gzip 压缩 c=打包 v=打包时把文件名念出来 f=包的名字必须紧跟在 f 后面，一个字母都不能少", example: "tar -zcvf docs.tar.gz documents" },
+    { cmd: "tar -zxvf 包.tar.gz -C 目录", desc: "解压到指定目录（x=解包，-C 指去哪落地；不加 -C 就地解）", example: "tar -zxvf docs.tar.gz -C /tmp" },
+    { cmd: "tar -tf / -tzf 包", desc: "不解压，只看包内清单（t=列表，加 z 才能读 .tar.gz）", example: "tar -tzf docs.tar.gz" },
+  ]},
+  { category: "💽 磁盘与内存", items: [
+    { cmd: "df [-h]", desc: "查看磁盘空间；不加 -h 给的是 1K 块（20971520），加了才换成人读的 20G —— 两个数是同一块盘", example: "df -h" },
+    { cmd: "fdisk -l", desc: "查看磁盘分区详情（需要 root）", example: "sudo fdisk -l" },
+    { cmd: "lsblk / blkid", desc: "查看块设备与设备 UUID", example: "lsblk" },
+    { cmd: "free -h", desc: "查看内存使用", example: "free -h" },
+    { cmd: "du [-s] [-h] [--max-depth=N] 目录", desc: "统计目录占用：默认逐个列出子目录（1K 块），-s 只给总计，-h 换人读单位，--max-depth=N 只看前 N 层", example: "du -sh /var/log" },
+  ]},
+  { category: "🧵 进程与系统", items: [
+    { cmd: "ps aux", desc: "查看所有进程（含 PID / %CPU / 命令）", example: "ps aux" },
+    { cmd: "top", desc: "实时刷新进程、负载、CPU、内存（q 退出）", example: "top" },
+    { cmd: "uptime", desc: "查看运行时长与平均负载", example: "uptime" },
+    { cmd: "uname -a / hostnamectl", desc: "查看内核与主机信息", example: "uname -a" },
+    { cmd: "lscpu / lsblk", desc: "查看 CPU / 块设备信息", example: "lscpu" },
+  ]},
+  { category: "🌐 网络", items: [
+    { cmd: "ip addr", desc: "查看网卡与 IP 地址", example: "ip addr" },
+    { cmd: "ss -tulnp", desc: "查看监听端口（t=TCP u=UDP l=listen n=数字 p=进程）", example: "sudo ss -tulnp" },
+    { cmd: "ping 主机", desc: "测试连通性", example: "ping -c 4 8.8.8.8" },
+    { cmd: "dmesg", desc: "查看内核日志（硬件、驱动问题）", example: "dmesg | tail" },
+  ]},
+  { category: "🛡 防火墙", items: [
+    { cmd: "ufw status [verbose|numbered]", desc: "Ubuntu 日常门面的状态：verbose 看默认策略，numbered 看规则编号（都要 root）", example: "sudo ufw status verbose" },
+    { cmd: "ufw default deny incoming", desc: "默认拒绝入站（加固第一步：先定策略，再放行，最后 enable）", example: "sudo ufw default deny incoming" },
+    { cmd: "ufw allow / deny 端口", desc: "放行 / 拒绝端口（也可写服务名：ssh、http）", example: "sudo ufw allow 22/tcp" },
+    { cmd: "ufw allow from 网段", desc: "只允许某个来源（白名单），可再限定端口", example: "sudo ufw allow from 192.168.1.0/24 to any port 22" },
+    { cmd: "ufw delete 规则", desc: "按原样再写一遍来删规则", example: "sudo ufw delete deny 3306/tcp" },
+    { cmd: "ufw enable / disable / reload", desc: "开机 / 关掉 / 重载（reload 会用配置重建内核表）", example: "sudo ufw enable" },
+    { cmd: "iptables -L [-n] [--line-numbers]", desc: "看内核里真正生效的规则：-n 显示数字端口，--line-numbers 带行号（删规则要用）", example: "sudo iptables -L -n --line-numbers" },
+    { cmd: "iptables -S", desc: "按「规则语法」打印整张表（和 ufw 的视角不一样，这才是底层真相）", example: "sudo iptables -S" },
+    { cmd: "iptables -A/-I 链 规则 -j 动作", desc: "加一条规则：-j ACCEPT 放行 / -j DROP 丢弃；手工加的规则重启就没了", example: "sudo iptables -A INPUT -s 203.0.113.7 -j DROP" },
+    { cmd: "iptables -D 链 行号", desc: "按行号删规则（应急时最常用）", example: "sudo iptables -D INPUT 1" },
+    { cmd: "iptables -F / -P 链 策略", desc: "-F 清空规则；-P 改链的默认策略（INPUT DROP 就是默认拒绝）", example: "sudo iptables -P INPUT DROP" },
+    { cmd: "iptables-save > 文件", desc: "把当前生效的规则存成文件 —— iptables 的持久化就靠这一步", example: "sudo iptables-save > /etc/iptables/rules.v4" },
+    { cmd: "firewall-cmd --state / --list-all", desc: "CentOS 那套：看运行状态 / 看 public 区的服务与端口", example: "sudo firewall-cmd --list-all" },
+    { cmd: "firewall-cmd --add-port=端口/协议", desc: "临时放行一个端口（只进运行时区）", example: "sudo firewall-cmd --add-port=8080/tcp" },
+    { cmd: "firewall-cmd --permanent --reload", desc: "加 --permanent 才写进永久配置，再 reload 让运行时区跟它一致 —— 不加 reload 规则等于没生效", example: "sudo firewall-cmd --add-port=8080/tcp --permanent && sudo firewall-cmd --reload" },
+    { cmd: "firewall-cmd --remove-port", desc: "移除端口（规则本来不存在会报 Warning: NOT_ENABLED）", example: "sudo firewall-cmd --remove-port=8080/tcp" },
+  ]},
+  { category: "🔌 会话与环境", items: [
+    { cmd: "env / printenv", desc: "查看环境变量（PATH、HOME、USER）", example: "env" },
+    { cmd: "export NAME=value", desc: "设置环境变量（只在当前会话有效）", example: "export DB_HOST=10.0.0.1" },
+    { cmd: "source 文件", desc: "重新加载配置文件，让修改立即生效", example: "source ~/.bashrc" },
+    { cmd: "history", desc: "查看历史命令（↑↓ 也能翻）", example: "history" },
+    { cmd: "mount / umount", desc: "挂载 / 卸载设备（需要 root）", example: "sudo mount /dev/sdb1 /mnt/usb" },
+    { cmd: "whoami / hostname", desc: "我是谁 / 这台机器叫什么", example: "whoami" },
+    { cmd: "clear", desc: "清屏", example: "clear" },
+  ]},
+];
+
+const gitGuide: GuideCategory[] = [
+  { category: "🔀 仓库基础", items: [
+    { cmd: "git init", desc: "把当前目录变成 Git 仓库（生成 .git）", example: "git init" },
+    { cmd: "git status", desc: "看工作区/暂存区现在是什么状态", example: "git status" },
+    { cmd: "git config user.name", desc: "配置提交者身份（只需要一次）", example: "git config user.name \"Student\"" },
+    { cmd: "git clone 地址", desc: "把远程仓库完整复制到本地", example: "git clone https://x/y.git" },
+  ]},
+  { category: "📥 提交三步走", items: [
+    { cmd: "git add 文件", desc: "把改动放进暂存区（. 表示全部）", example: "git add ." },
+    { cmd: "git commit -m \"说明\"", desc: "把暂存区内容做成一次提交", example: "git commit -m \"fix: 修复登录\" " },
+    { cmd: "git diff", desc: "看还没暂存的改动内容", example: "git diff" },
+    { cmd: "git log --oneline", desc: "查看提交历史", example: "git log --oneline" },
+    { cmd: "git stash", desc: "把当前改动临时收起来，稍后再取回", example: "git stash" },
+  ]},
+  { category: "🌿 分支", items: [
+    { cmd: "git branch", desc: "列出分支 / 新建分支", example: "git branch feature" },
+    { cmd: "git switch 分支", desc: "切换分支（旧写法 git checkout）", example: "git switch main" },
+    { cmd: "git merge 分支", desc: "把指定分支合并进当前分支", example: "git merge feature" },
+    { cmd: "git rebase 分支", desc: "把当前分支的提交挪到目标分支之后（历史更直）", example: "git rebase main" },
+    { cmd: "git cherry-pick 提交", desc: "只把某一个提交搬到当前分支", example: "git cherry-pick a1b2c3d" },
+  ]},
+  { category: "☁️ 远程协作", items: [
+    { cmd: "git remote add origin 地址", desc: "给本地仓库绑定远程地址", example: "git remote add origin https://x/y.git" },
+    { cmd: "git push -u origin main", desc: "把本地提交推送到远程", example: "git push -u origin main" },
+    { cmd: "git pull", desc: "拉取远程更新并合并到本地", example: "git pull" },
+    { cmd: "git fetch", desc: "只取回远程信息，不改本地文件", example: "git fetch" },
+  ]},
+  { category: "⏪ 撤销与排查", items: [
+    { cmd: "git log --graph --oneline", desc: "图形化看分支与合并历史", example: "git log --graph --oneline" },
+    { cmd: "git revert 提交", desc: "生成一个反向提交来抵消某次改动（安全）", example: "git revert a1b2c3d" },
+    { cmd: "git reset --hard 提交", desc: "回退到指定提交（⚠️ 丢弃本地改动）", example: "git reset --hard HEAD~1" },
+    { cmd: "git reflog", desc: "查看所有 HEAD 移动记录，救回误删的提交", example: "git reflog" },
+    { cmd: "git blame 文件", desc: "逐行查看是谁、哪次提交改的", example: "git blame app.js" },
+    { cmd: "git tag v1.0", desc: "给当前提交打标签（发布版本）", example: "git tag v1.0" },
+  ]},
+];
+
+const windowsGuide: GuideCategory[] = [
+  { category: "📁 文件与目录", items: [
+    { cmd: "Get-Location", desc: "显示当前路径（等价 pwd）", example: "Get-Location" },
+    { cmd: "Get-ChildItem", desc: "列出目录内容（等价 dir / ls）", example: "Get-ChildItem -Force" },
+    { cmd: "Set-Location 路径", desc: "切换目录（等价 cd）", example: "Set-Location C:\\Windows" },
+    { cmd: "New-Item 名称 -ItemType File", desc: "新建文件或目录（目录用 -ItemType Directory）", example: "New-Item log.txt -ItemType File" },
+    { cmd: "Copy-Item 源 目标", desc: "复制（目录加 -Recurse）", example: "Copy-Item a.txt C:\\Temp\\" },
+    { cmd: "Move-Item 源 目标", desc: "移动 / 重命名", example: "Move-Item a.txt b.txt" },
+    { cmd: "Remove-Item 目标", desc: "删除（目录加 -Recurse）", example: "Remove-Item temp -Recurse" },
+    { cmd: "Test-Path 路径", desc: "判断路径是否存在（True/False）", example: "Test-Path C:\\Temp" },
+  ]},
+  { category: "📄 内容与搜索", items: [
+    { cmd: "Get-Content 文件", desc: "读取文件内容（等价 cat/type）", example: "Get-Content app.log" },
+    { cmd: "Get-Content -Tail 20", desc: "只看末尾 20 行", example: "Get-Content app.log -Tail 20" },
+    { cmd: "Set-Content 文件 内容", desc: "写入文件（覆盖）", example: "Set-Content notes.txt \"hello\"" },
+    { cmd: "Add-Content 文件 内容", desc: "追加写入文件", example: "Add-Content notes.txt \"more\"" },
+    { cmd: "Select-String 关键词", desc: "在文件里搜索文本（等价 grep）", example: "Select-String -Path *.log -Pattern error" },
+  ]},
+  { category: "⚙️ 服务与进程", items: [
+    { cmd: "Get-Service", desc: "列出所有服务及状态", example: "Get-Service | Where-Object Status -eq Running" },
+    { cmd: "Start-Service 名称", desc: "启动服务（需要管理员权限）", example: "Start-Service W32Time" },
+    { cmd: "Stop-Service 名称", desc: "停止服务", example: "Stop-Service W32Time" },
+    { cmd: "Restart-Service 名称", desc: "重启服务", example: "Restart-Service W32Time" },
+    { cmd: "Get-Process", desc: "查看进程（CPU / 内存占用）", example: "Get-Process | Sort-Object CPU -Desc" },
+    { cmd: "Stop-Process -Name 名称", desc: "结束进程（等价 taskkill）", example: "Stop-Process -Name notepad" },
+    { cmd: "Get-ScheduledTask", desc: "查看计划任务（等价 Linux crontab）", example: "Get-ScheduledTask" },
+  ]},
+  { category: "🌐 网络", items: [
+    { cmd: "Test-Connection 主机", desc: "测试连通性（等价 ping）", example: "Test-Connection 8.8.8.8 -Count 4" },
+    { cmd: "Get-NetIPConfiguration", desc: "查看 IP 配置（等价 ipconfig）", example: "Get-NetIPConfiguration" },
+    { cmd: "Get-NetTCPConnection", desc: "查看 TCP 连接与监听端口（等价 netstat）", example: "Get-NetTCPConnection -State Listen" },
+    { cmd: "Resolve-DnsName 域名", desc: "DNS 解析（等价 nslookup）", example: "Resolve-DnsName example.com" },
+  ]},
+  { category: "💽 系统与磁盘", items: [
+    { cmd: "Get-Volume", desc: "查看磁盘分区与剩余空间", example: "Get-Volume" },
+    { cmd: "Get-Disk", desc: "查看物理磁盘", example: "Get-Disk" },
+    { cmd: "Get-ComputerInfo", desc: "查看系统信息（版本、内存、启动时间）", example: "Get-ComputerInfo" },
+    { cmd: "Get-HotFix", desc: "查看已安装的系统补丁", example: "Get-HotFix" },
+    { cmd: "Get-EventLog / Get-WinEvent", desc: "查看事件日志（排障必看）", example: "Get-EventLog -LogName System -Newest 20" },
+    { cmd: "Get-Counter", desc: "查看性能计数器（CPU / 磁盘队列）", example: "Get-Counter \"\\Processor(_Total)\\% Processor Time\"" },
+  ]},
+];
+
+const dockerGuide: GuideCategory[] = [
+  { category: "🖼 镜像", items: [
+    { cmd: "docker pull 镜像:标签", desc: "从仓库下载镜像", example: "docker pull nginx:latest" },
+    { cmd: "docker images", desc: "列出本地镜像", example: "docker images" },
+    { cmd: "docker build -t 名称 .", desc: "用 Dockerfile 构建镜像", example: "docker build -t myapp:v1 ." },
+    { cmd: "docker tag 源 新名:标签", desc: "给镜像打标签", example: "docker tag myapp:v1 registry/myapp:v1" },
+    { cmd: "docker rmi 镜像", desc: "删除镜像", example: "docker rmi nginx:latest" },
+    { cmd: "docker save / load", desc: "把镜像导出成文件 / 从文件导入", example: "docker save -o a.tar myapp:v1" },
+  ]},
+  { category: "📦 容器", items: [
+    { cmd: "docker run -d -p 宿主:容器 镜像", desc: "后台启动容器并做端口映射", example: "docker run -d -p 8080:80 nginx" },
+    { cmd: "docker ps [-a]", desc: "列出运行中容器；-a 含已停止", example: "docker ps -a" },
+    { cmd: "docker logs 容器", desc: "查看容器日志（-f 实时跟踪）", example: "docker logs -f web" },
+    { cmd: "docker exec -it 容器 bash", desc: "进容器里执行命令", example: "docker exec -it web bash" },
+    { cmd: "docker inspect 容器", desc: "查看容器详细配置（IP、挂载、环境变量）", example: "docker inspect web" },
+    { cmd: "docker stop / start / restart", desc: "停止 / 启动 / 重启容器", example: "docker restart web" },
+    { cmd: "docker rm 容器", desc: "删除容器（先停止）", example: "docker rm web" },
+    { cmd: "docker stats / top", desc: "查看容器资源占用 / 容器内进程", example: "docker stats" },
+    { cmd: "docker cp 容器:路径 本地", desc: "在容器和主机之间复制文件", example: "docker cp web:/etc/nginx/nginx.conf ." },
+  ]},
+  { category: "💾 卷与网络", items: [
+    { cmd: "docker volume create 名称", desc: "创建数据卷（数据持久化）", example: "docker volume create data" },
+    { cmd: "docker volume ls / inspect", desc: "查看卷列表 / 卷详情", example: "docker volume inspect data" },
+    { cmd: "docker network ls", desc: "列出网络", example: "docker network ls" },
+    { cmd: "docker network create 名称", desc: "创建自定义网络（容器间可互相解析名字）", example: "docker network create appnet" },
+    { cmd: "docker network connect 网络 容器", desc: "把容器接入某个网络", example: "docker network connect appnet web" },
+  ]},
+  { category: "🧹 清理与编排", items: [
+    { cmd: "docker system df", desc: "查看镜像/容器/卷占用空间", example: "docker system df" },
+    { cmd: "docker system prune -a", desc: "清理无用镜像与容器（⚠️ 谨慎）", example: "docker system prune -a" },
+    { cmd: "docker compose up -d", desc: "按 compose 文件启动整套服务", example: "docker compose up -d" },
+    { cmd: "docker compose ps / down", desc: "查看编排状态 / 停止并移除", example: "docker compose down" },
+    { cmd: "docker service / swarm", desc: "集群模式：创建服务、扩容副本", example: "docker service create --replicas 3 nginx" },
+  ]},
+];
+
+export const commandGuide: Record<PlatformId, GuideCategory[]> = {
+  linux: linuxGuide,
+  git: gitGuide,
+  windows: windowsGuide,
+  docker: dockerGuide,
+};
+
+/** 命令名 → 手册条目（用于「本关工具」与关卡速查） */
+export function findGuideItem(platform: PlatformId, name: string): GuideItem | null {
+  const target = name.toLowerCase().split(" ")[0];
+  for (const group of commandGuide[platform]) {
+    for (const item of group.items) {
+      const head = item.cmd.toLowerCase().split(" ")[0];
+      if (head === target) return item;
+    }
+  }
+  return null;
+}
+
+/** 关键词搜索：命令、说明、例子都能命中 */
+export function searchGuide(platform: PlatformId, keyword: string): GuideCategory[] {
+  const key = keyword.trim().toLowerCase();
+  const groups = commandGuide[platform];
+  if (!key) return groups;
+  return groups
+    .map((group) => ({
+      category: group.category,
+      items: group.items.filter((item) =>
+        item.cmd.toLowerCase().includes(key) ||
+        item.desc.toLowerCase().includes(key) ||
+        (item.example ?? "").toLowerCase().includes(key),
+      ),
+    }))
+    .filter((group) => group.items.length > 0);
+}

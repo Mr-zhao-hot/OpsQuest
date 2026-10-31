@@ -1,0 +1,845 @@
+/* ═══════════════════════════════════════════════════════════════
+   刷题题库 —— 四选一，一道题一个知识点
+   ────────────────────────────────────────────────────────────────
+   写题规矩（和闯关文案同一套房规）：
+   - 题干问「是什么 / 下一步做什么」，选项必须是四个真选项，不许凑数
+   - 解析要把「为什么对」和「另外三个错在哪」都说清楚，不能只说答案
+   - 只写这台模拟机器上真实存在的文件（/etc/passwd 有、/etc/logrotate.conf 没有）
+   - 同一个知识点在不同命令下的差异（-l 是 lines 还是「只报文件名」）单独出题，
+     这正是不停搞混的地方
+   ═══════════════════════════════════════════════════════════════ */
+
+export type QuizCategoryId =
+  | "config"
+  | "cron"
+  | "flags"
+  | "fhs"
+  | "env"
+  | "files"
+  | "perms"
+  | "text"
+  | "search"
+  | "proc"
+  | "net"
+  | "disk"
+  | "log"
+  | "archive"
+  | "vim"
+  | "trouble"
+  | "security";
+
+export type QuizCategory = {
+  id: QuizCategoryId;
+  name: string;
+  icon: string;
+  /** 分类说明：一句话讲清这类题在练什么 */
+  blurb: string;
+};
+
+export type QuizQuestion = {
+  /** "fstab-07" —— 分类前缀 + 序号 */
+  id: string;
+  category: QuizCategoryId;
+  q: string;
+  /** 固定四个选项 */
+  options: [string, string, string, string];
+  /** 正确项下标 */
+  answer: 0 | 1 | 2 | 3;
+  /** 解析：为什么对、另外三个错在哪 */
+  explain: string;
+  /** 关联的真实文件（在模拟机器上真的存在），答错时可以去 cat 它 */
+  file?: string;
+  /** 关联关卡 id：答错了可以回这一关动手练 */
+  level?: number;
+};
+
+export const QUIZ_CATEGORIES: QuizCategory[] = [
+  { id: "config", name: "配置文件格式", icon: "📄", blurb: "passwd 七列、fstab 六列、unit 三段、nginx.conf 的层级 —— 逐字段读懂" },
+  { id: "cron", name: "定时任务", icon: "⏰", blurb: "五个时间字段、-l -e -r -u、用户表与系统表的列差异" },
+  { id: "flags", name: "短参数专项", icon: "🔤", blurb: "同一个 -l -a -h -v -r 在不同命令后面的不同含义" },
+  { id: "fhs", name: "目录结构", icon: "🗂", blurb: "/etc /var /usr /srv /opt 各自装什么、什么不该往里面放" },
+  { id: "env", name: "环境变量", icon: "🔧", blurb: "PATH / HOME / export、三种「环境配置文件」的作用域" },
+  { id: "files", name: "文件与目录", icon: "📁", blurb: "ls / cp / mv / rm / mkdir / ln -s 的日常" },
+  { id: "perms", name: "权限与用户", icon: "🔐", blurb: "rwx、644/755、chmod / chown、su 与 sudo" },
+  { id: "text", name: "文本处理", icon: "✂️", blurb: "cat / head / tail / wc / sort / uniq / cut" },
+  { id: "search", name: "搜索查找", icon: "🔍", blurb: "grep 与 find 的常用姿势和常用坑" },
+  { id: "proc", name: "进程与服务", icon: "⚙️", blurb: "ps / top / kill / systemctl 看和管进程" },
+  { id: "net", name: "网络与端口", icon: "🌐", blurb: "ss / ping / curl、端口在听是什么意思" },
+  { id: "disk", name: "磁盘与内存", icon: "💽", blurb: "df / du / mount / free、人读单位与精确值" },
+  { id: "log", name: "日志分析", icon: "📋", blurb: "从日志里把根因捞出来" },
+  { id: "archive", name: "打包压缩", icon: "📦", blurb: "tar 的 -c -x -t -z -C 和「先备份再动手」" },
+  { id: "vim", name: "vim 与分页器", icon: "📖", blurb: "i / Esc / :wq / :s，以及 less 的键盘" },
+  { id: "trouble", name: "排错实战", icon: "🚒", blurb: "给一个现象，选出正确的下一步" },
+  { id: "security", name: "安全加固", icon: "🛡", blurb: "收紧权限、封禁来源、审计登录" },
+];
+
+/** 出题用的短构造函数：让每条题只占五六行，题库才能长得大 */
+function q(
+  id: string,
+  category: QuizCategoryId,
+  question: string,
+  options: [string, string, string, string],
+  answer: 0 | 1 | 2 | 3,
+  explain: string,
+  extra: { file?: string; level?: number } = {},
+): QuizQuestion {
+  return { id, category, q: question, options, answer, explain, ...extra };
+}
+
+export const QUIZ_BANK: QuizQuestion[] = [
+  // ══════════════════════════════════════════════════════════════
+  // 📄 配置文件格式（题库最厚的一类：每个字段都要能读懂）
+  // ══════════════════════════════════════════════════════════════
+  q("config-01", "config", "/etc/passwd 一行里七个字段用冒号隔开，顺序是？", [
+    "用户名:密码占位:UID:GID:描述:家目录:登录shell",
+    "用户名:UID:GID:密码占位:家目录:描述:登录shell",
+    "用户名:密码哈希:GID:UID:家目录:登录shell:描述",
+    "用户名:UID:密码占位:GID:登录shell:家目录:描述",
+  ], 0, "passwd 的七列固定是「用户名:密码占位(x):UID:GID:描述(GECOS):家目录:登录shell」。第二列永远是 x（或空），真正的密码哈希在 /etc/shadow 里；UID 是身份编号、GID 是主组编号，顺序反了会把「哪个数字是身份」搞混。", { file: "/etc/passwd", level: 47 }),
+  q("config-02", "config", "/etc/passwd 第二个字段那个 x 是什么意思？", [
+    "密码被挪到 /etc/shadow 了，这里只留一个占位符",
+    "密码就是字母 x",
+    "这个账号被禁用了",
+    "表示这个账号的密码永远不会过期",
+  ], 0, "x 是「密码占位符」：早期 Unix 把哈希直接写在 passwd 第二列，后来因为 passwd 必须人人可读（644），就把哈希挪到了只有 root 能读的 /etc/shadow，原地留一个 x。第二列是 * 或 ! 才是「登不了」的意思。", { file: "/etc/passwd", level: 48 }),
+  q("config-03", "config", "passwd 第三列那个 0 意味着什么？", [
+    "这是超级用户 —— UID 0 就是 root，改名字也还是 root",
+    "表示这个账号是第一个创建的",
+    "表示这个账号没有家目录",
+    "表示这个账号属于 0 号组，和权限无关",
+  ], 0, "内核认的是 UID 不是用户名：UID 0 就是超级用户。所以攻击者留后门账号时会把第三、四列都写成 0（`grep ':0:0:' /etc/passwd` 一搜就出来），名字可以伪装成 support、help 之类。", { file: "/etc/passwd", level: 47 }),
+  q("config-04", "config", "passwd 最后一列写 /usr/sbin/nologin 说明什么？", [
+    "这个账号不能登录系统（只能用它的身份跑服务）",
+    "这个账号只能用 SSH 密钥登录",
+    "这个账号的 shell 被删掉了，需要重装",
+    "这个账号每次登录都要输两次密码",
+  ], 0, "nologin 是一个「打印一句话就退出」的程序：它作为登录 shell 时，账号无法交互登录。www-data 这类服务账号通常就是 nologin，需要能登录的账号写 /bin/bash。", { file: "/etc/passwd", level: 47 }),
+  q("config-05", "config", "passwd 第六列装的是什么？", [
+    "这个账号的家目录路径",
+    "这个账号的主组编号",
+    "这个账号能执行的命令清单",
+    "这个账号的登录 shell",
+  ], 0, "六列顺序：…:描述:家目录:登录shell。第六列是家目录（root 是 /root、student 是 /home/student），第七列才是 shell。看错列会把「家目录」当成「命令」——字段必须按位置数。", { file: "/etc/passwd", level: 47 }),
+  q("config-06", "config", "为什么密码哈希不放 /etc/passwd，非要单开一个 /etc/shadow？", [
+    "因为 passwd 必须人人可读（644），哈希放里面等于公开",
+    "因为 passwd 行数太多，存不下密码",
+    "因为 shadow 的算法用不了冒号",
+    "因为 passwd 只给 root 读，写起来太麻烦",
+  ], 0, "passwd 要给人人读（很多程序要拿用户名和 UID 做映射），所以只能是 644。密码哈希必须只有 root 能看，就放到 640 的 /etc/shadow 里，passwd 第二列留 x 占位 —— 两个文件是一对。", { file: "/etc/shadow", level: 48 }),
+  q("config-07", "config", "只看 /etc/passwd 里的用户名（第一列），哪条命令最直接？", [
+    "cut -d: -f1 /etc/passwd",
+    "cut -d: -f1,2,3 /etc/passwd",
+    "grep : /etc/passwd",
+    "wc -l /etc/passwd",
+  ], 0, "`cut -d: -f1` = 以冒号为分隔符取第一列。grep 只能按内容匹配、不能按列切；wc -l 只数行数；一次取多列要写成 -f1,3,6（这台机器的 cut 一次只认一个字段，多列不会按你写的切）。", { file: "/etc/passwd", level: 47 }),
+  q("config-08", "config", "/etc/shadow 权限是 -rw-r----- （640），这个设置的意义是？", [
+    "属主 root 可读写，同组可读，其他人完全看不到哈希",
+    "所有人可读，只有 root 能改",
+    "只有 root 能读写，连组都不能读",
+    "任何用户都能读，但只有破解工具能用",
+  ], 0, "640 = 属主 rw、组 r、其他人没有任何权限。哈希必须挡住普通用户（离线爆破就是从拿到哈希开始的），所以比 passwd 的 644 严一档；如果看到它变成 644，那是被人动过手脚的红旗。", { file: "/etc/shadow", level: 48 }),
+  q("config-09", "config", "/etc/shadow 第二列以 $6$ 开头，说明这个哈希是？", [
+    "SHA-512 加密的（$1$ 是 MD5、$5$ 是 SHA-256、$6$ 是 SHA-512）",
+    "第六次设置的密码",
+    "只允许 6 个字符的密码",
+    "密码已经用了 6 天",
+  ], 0, "$id$salt$hash 里的 id 是算法编号：1=MD5（早已不该用）、5=SHA-256、6=SHA-512。看到 `$6$rounds=656000$…` 说明是带迭代次数的 SHA-512 —— 迭代次数越高，爆破越慢。", { file: "/etc/shadow", level: 48 }),
+  q("config-10", "config", "/etc/shadow 第三列的 19000 是什么？", [
+    "最后一次改密码的日期 —— 从 1970-01-01 起算的天数",
+    "密码的哈希长度是 19000 位",
+    "这个账号会在 19000 天后过期",
+    "密码已经输错过 19000 次",
+  ], 0, "shadow 第三列是「自 1970-01-01 起的第几天改的密码」（19000 天约等于 2022 年）。后面几列依次是：最短使用天数、最长使用天数、过期前警告天数、宽限期、账号失效日、保留字段 —— 空着就是「不限制」。", { file: "/etc/shadow", level: 48 }),
+  q("config-11", "config", "/etc/group 一行四个字段，顺序是？", [
+    "组名:密码占位(x):GID:成员列表",
+    "组名:GID:密码占位(x):成员列表",
+    "GID:组名:成员列表:密码占位(x)",
+    "组名:成员列表:GID:密码占位(x)",
+  ], 0, "「组名:x:GID:成员列表」——和 passwd 一样把密码占位放第二位，成员列表在最后、用逗号分隔（如 `sudo:x:27:student`）。第三个字段永远是数字 GID，不是成员名。", { file: "/etc/group", level: 49 }),
+  q("config-12", "config", "/etc/group 里 `sudo:x:27:student` 这一行怎么读？", [
+    "sudo 组、GID 是 27、成员是 student（这就是 student 能用 sudo 的原因之一）",
+    "student 组、GID 27、sudo 是它的别名",
+    "sudo 的密码占位是 x、只能 27 个人用",
+    "sudo 组的成员列表是空的，27 是权限位",
+  ], 0, "第一个字段是组名、第三个是 GID、第四个是成员列表 —— 所以这条读作「sudo 组里有一个成员 student」。要注意「能 sudo」实际由 /etc/sudoers 决定，/etc/group 里的 sudo 组只是常见的授权方式。", { file: "/etc/group", level: 49 }),
+  q("config-13", "config", "passwd 第四列的 GID 和 group 文件里的 GID，关系是？", [
+    "passwd 第四列是主组（跟着账号走），group 第四列是附加组成员名单",
+    "两个数字必须完全一样，否则账号不能用",
+    "passwd 第四列是附加组，group 第四列是主组",
+    "两个文件互不相干，数字只是编号",
+  ], 0, "每个账号有且只有一个主组（passwd 第四列的 GID），还可以属于若干附加组（group 文件第四个字段里被列出来）。用 `id` 一眼看全：`uid=1000(student) gid=1000(student) groups=1000(student),27(sudo),1500(developers)`。", { file: "/etc/group", level: 49 }),
+  q("config-14", "config", "/etc/sudoers 里 `student ALL=(ALL:ALL) ALL` 四个部分依次是？", [
+    "用户、主机、可切换到的(用户:组)、可执行的命令 —— ALL 就是「全部」",
+    "命令、主机、用户、组 —— 顺序和 crontab 类似",
+    "用户、密码、组、命令 —— 第二部分是密码提示",
+    "用户、终端、用户组、超时时间",
+  ], 0, "sudoers 规则 = `用户 主机=(可切换用户:可切换组) 命令`。`student ALL=(ALL:ALL) ALL` 表示 student 在任何主机上都能以任何用户/任何组的身份跑任何命令。这行等于把整台机器的权限交出去，所以它必须 440。", { file: "/etc/sudoers", level: 49 }),
+  q("config-15", "config", "/etc/sudoers 权限是 440，这件事最直接的后果是？", [
+    "连 root 都要先改权限或用 sudo 才能编辑，改前必须先备份",
+    "谁都不能读它，包括 root",
+    "它只能被 sudo 命令读，vim 打不开",
+    "它不是文本文件，只能被 visudo 解析",
+  ], 0, "440 = 属主只读、组只读、其他人无权限 —— 写权限谁都没有，所以编辑必须借 sudo（真机上推荐 visudo，它会在保存时做语法检查，写错一行会让所有人都用不了 sudo）。这也是「改 sudoers 前先 cp 一份备份」的原因。", { file: "/etc/sudoers", level: 48 }),
+  q("config-16", "config", "/etc/fstab 一行六个字段，顺序是？", [
+    "设备:挂载点:文件系统:挂载选项:dump:fsck 顺序",
+    "挂载点:设备:文件系统:挂载选项:dump:fsck 顺序",
+    "设备:挂载点:挂载选项:文件系统:fsck 顺序:dump",
+    "设备:文件系统:挂载点:挂载选项:fsck 顺序:dump",
+  ], 0, "fstab 六列固定是「设备 挂载点 文件系统类型 挂载选项 dump标志 fsck顺序」。写错顺序最典型的后果是把文件系统类型和挂载点对调，重启后盘挂不上，甚至进不了系统。", { file: "/etc/fstab", level: 50 }),
+  q("config-17", "config", "fstab 第一列可以写什么？", [
+    "设备名（/dev/sdb1）、UUID=… 或 LABEL=… —— 生产上更推荐 UUID",
+    "只能写 /dev/sdX 这种设备名，别的都不认",
+    "只能写 UUID，设备名只是注释",
+    "只能写挂载点，设备由内核自己找",
+  ], 0, "三种写法内核都认：`/dev/sdb1`、`UUID=xxxx`、`LABEL=data`。设备名会随插拔顺序变化（今天 sdb1、明天可能 sdc1），所以生产环境普遍用 UUID 或 LABEL —— 名字可能变，UUID 不会。", { file: "/etc/fstab", level: 50 }),
+  q("config-18", "config", "fstab 第四列写 defaults，它代表什么？", [
+    "一组默认挂载选项的简写：rw,suid,dev,exec,auto,nouser,async",
+    "什么都不设置，等价于留空",
+    "只读挂载（defaults 就是 default read-only）",
+    "等内核自己决定，和手动 mount 完全不同",
+  ], 0, "defaults 是常见选项的打包简写：rw（可读写）、suid、dev、exec（允许执行）、auto（可被 mount -a 挂）、nouser（只有 root 能挂）、async。要只读就写 ro，要禁止执行程序写 noexec —— 一行里不知道写的什么时，先查 defaults 展开成什么。", { file: "/etc/fstab", level: 50 }),
+  q("config-19", "config", "fstab 第六列那个数字（例如 /data 那行的 2）是什么？", [
+    "fsck 检查顺序：0 不检查、1 最先（通常给根分区）、2 之后检查",
+    "这块盘的容量编号",
+    "挂载优先级，数字越小越早挂",
+    "允许的挂载次数",
+  ], 0, "第五列是 dump 备份标志（几乎总是 0），第六列才是 fsck 顺序：根分区写 1、其他本地盘写 2、不检查的（如 tmpfs）写 0。写反了开机自检顺序会乱，最坏的情况是根分区还没检查完就去查别的盘。", { file: "/etc/fstab", level: 50 }),
+  q("config-20", "config", "/etc/fstab 和 /proc/mounts 的区别是？", [
+    "fstab 是「开机要挂什么」的静态配置，/proc/mounts 是「现在真的挂着什么」的运行时状态",
+    "两个文件内容必须完全一致",
+    "fstab 是运行时的，/proc/mounts 是配置文件",
+    "/proc/mounts 只有 root 能看，fstab 人人能看",
+  ], 0, "手工 `mount /dev/sde1 /data2` 之后立刻生效，但 fstab 里没有 —— 重启就丢了，这正是 /proc/mounts 会出现 /data2 而 fstab 不会的原因。所以「挂上了」要写进 fstab 才算落地。", { file: "/etc/fstab", level: 50 }),
+  q("config-21", "config", "fstab 里写错一行（比如把文件系统类型写成 ext5），最可能的后果是？", [
+    "重启时这块盘挂不上，严重时系统进不了多用户状态，要进救援模式改回来",
+    "没有影响，内核会自动纠正成 ext4",
+    "只会打印一行警告，自动跳过这一行",
+    "只有手动 mount -a 才会报错，重启不受影响",
+  ], 0, "fstab 是开机早期就要用的配置：那一行错了，开机过程就会卡在「按 Ctrl+D 继续 / 输入 root 密码进入救援」上。所以改完先用 `sudo mount -a` 空跑一遍（它按 fstab 挂一遍、已挂的会忽略），确认不报错再重启。", { file: "/etc/fstab", level: 50 }),
+  q("config-22", "config", "/etc/hosts 一行里写 `127.0.0.1\tlocalhost`，各字段是？", [
+    "IP 地址、主机名、后面还可以跟别名",
+    "主机名、IP 地址、注释",
+    "IP、端口、协议",
+    "域名、解析服务器、超时时间",
+  ], 0, "hosts 是「IP 主机名 [别名…]」：第一列必须是 IP。它是最优先的本机解析表 —— 改这里可以把域名临时指到别的 IP，比改 DNS 快得多。", { file: "/etc/hosts", level: 51 }),
+  q("config-23", "config", "/etc/hosts 里 `127.0.1.1 ops-lab-linux` 这一行是干什么的？", [
+    "把本机主机名解析到本机地址 —— Debian/Ubuntu 用它让主机名能解析",
+    "这是一个注释，没有作用",
+    "声明这台机器是 DNS 服务器",
+    "把 localhost 指向 IPv6",
+  ], 0, "127.0.1.1 是 Debian 系的约定：把本机 hostname 指到本机，避免主机名解析时去问 DNS。127.0.0.1 那一行管 localhost，两行分工不同。", { file: "/etc/hosts", level: 51 }),
+  q("config-24", "config", "同样的域名，/etc/hosts 和 DNS 服务器都能解析，谁优先？", [
+    "/etc/hosts 优先 —— 本机静态表排在最前面",
+    "DNS 优先，hosts 只是缓存",
+    "看哪个先返回结果，随机",
+    "两者必须一致，否则解析失败",
+  ], 0, "解析顺序由 /etc/nsswitch.conf 的 `hosts: files dns` 决定，「files」就是 /etc/hosts，排在 dns 前面。所以挂着「为什么我改了 hosts 没生效」的疑问时，先确认没有更早的解析来源。", { file: "/etc/hosts", level: 51 }),
+  q("config-25", "config", "/etc/resolv.conf 里两行 nameserver 表示什么？", [
+    "两个 DNS 服务器，按顺序问，第一个不通才问第二个",
+    "两台服务器会同时被查询，取最快的结果",
+    "第一行是主 DNS，第二行必须删掉",
+    "第二行是备用文件名，不是地址",
+  ], 0, "resolv.conf 里每行一个 nameserver，解析器按行顺序尝试（不是同时）。`search ops-lab.local` 那一行的作用是：查 `web` 时自动尝试 `web.ops-lab.local`。", { file: "/etc/resolv.conf", level: 51 }),
+  q("config-26", "config", "/etc/hostname 里装的是什么？", [
+    "一行主机名 —— 给服务器改名就是改它（配合 hosts 里的记录）",
+    "一个 IP 地址",
+    "这台机器所有网卡的清单",
+    "允许登录这台机器的用户名单",
+  ], 0, "/etc/hostname 只有一行：主机名（这台机器是 ops-lab-linux）。改完当前 shell 的提示符不会立刻变（要重新登录或用 hostnamectl 同步），但重启后生效。", { file: "/etc/hostname", level: 51 }),
+  q("config-27", "config", "/etc/crontab 比用户自己的 crontab 多出来一列，是哪个？", [
+    "第六列：以哪个用户身份执行（用户 crontab 没有这一列）",
+    "第一列：分，用户 crontab 没有分",
+    "第七列：日志文件路径",
+    "第三列：日期，用户 crontab 是星期",
+  ], 0, "/etc/crontab 和 /etc/cron.d/* 是「系统级」计划表，格式是 5 个时间字段 + **user** + 命令；用户 crontab（`crontab -e` 编辑的那个）因为「就是你自己」，所以没有 user 列，只有 5 字段 + 命令。写系统级任务时漏了 user 列，命令会被当成用户名去执行。", { file: "/etc/crontab", level: 54 }),
+  q("config-28", "config", "/etc/cron.d/sysstat 里 `*/5 * * * * root /usr/lib/sysstat/sa1 1 1` 中第二段的 root 是？", [
+    "执行这个任务的用户身份 —— 因为这是系统级计划表",
+    "任务的名字",
+    "任务运行时的日志级别",
+    "允许运行这条任务的用户白名单",
+  ], 0, "系统级计划表（/etc/crontab、/etc/cron.d/*）必须写用户列：这里是 root，所以 sa1 以 root 身份跑。同样的表达式写在用户 crontab 里就该去掉这一列 —— 列数错了 crontab 会直接拒绝安装。", { file: "/etc/cron.d/sysstat", level: 54 }),
+  q("config-29", "config", "/etc/crontab 开头几行的 SHELL= 和 PATH= 是什么？", [
+    "给这个计划表里的任务设定执行环境和命令搜索路径",
+    "注释，说明系统里装了哪些 shell",
+    "定义允许哪几个用户使用 crontab",
+    "声明任务日志的存放位置",
+  ], 0, "crontab 支持在文件开头用 `变量=值` 设置环境。因为 cron 执行时的 PATH 很短（默认常常只有 /usr/bin:/bin），所以生产脚本要么写绝对路径、要么在这里补 PATH —— 「我手动跑没问题，放定时任务就 command not found」基本都是这个原因。", { file: "/etc/crontab", level: 54 }),
+  q("config-30", "config", "/etc/cron.d/ 目录里的文件和 /etc/crontab 的格式？", [
+    "完全一样：5 个时间字段 + 用户 + 命令，只是拆成多个文件更好管",
+    "/etc/cron.d 里没有用户列，和用户 crontab 一样",
+    "/etc/cron.d 里用 YAML 格式写",
+    "/etc/cron.d 里只能放脚本，不能写表达式",
+  ], 0, "两者格式相同、都是系统级：`/etc/crontab` 一个文件放所有系统任务，`/etc/cron.d/` 按用途拆成多个文件（谁装的服务谁放一个文件）。区别只在「方便管理」，列结构一模一样。", { file: "/etc/cron.d/sysstat", level: 54 }),
+  q("config-31", "config", "/etc/environment 一行的格式是？", [
+    "KEY=VALUE，一行一个变量，不写 export、也不做变量展开",
+    "export KEY=VALUE —— 必须带 export 才生效",
+    "KEY = VALUE —— 等号两边各留一个空格",
+    "这是 JSON 格式，需要引号和逗号",
+  ], 0, "/etc/environment 是 PAM 模块读的纯文本：`PATH=\"/usr/bin:/bin\"`，不写 export（它不是 shell 脚本），而且**不做变量展开** —— 写 `PATH=$PATH:/opt/bin` 里的 $PATH 不会被替换，整行会当成字面值。", { file: "/etc/environment", level: 52 }),
+  q("config-32", "config", "为什么在 /etc/environment 里写 `PATH=$PATH:/opt/bin` 是错的？", [
+    "这个文件不做变量展开，$PATH 会被当成普通字符，PATH 反而被写坏",
+    "因为 $PATH 是受保护的变量，任何文件都不能改",
+    "因为 /opt/bin 不允许加入 PATH",
+    "写法没错，只是要重启才生效",
+  ], 0, "/etc/environment 不是 shell 脚本：它逐行按 KEY=VALUE 解析，不做替换。要「在原有 PATH 后面追加」，得用 /etc/profile（`export PATH=\"$PATH:/opt/bin\"`）或 ~/.bashrc 这类真的会被 shell 执行的文件。", { file: "/etc/environment", level: 52 }),
+  q("config-33", "config", "/etc/profile 和 ~/.bashrc 的分工是？", [
+    "profile 给登录 shell 用（全局那个在 /etc、个人那个在 ~），bashrc 给交互式 shell 用，改完要 source 或重新登录",
+    "profile 是系统配置文件、bashrc 是程序配置文件，两者没关系",
+    "profile 只在开机时读一次，bashrc 每敲一条命令读一次",
+    "bashrc 是 root 专用的，profile 是普通用户用的",
+  ], 0, "读入时机不同：登录 shell 会读 /etc/profile 和 ~/.bash_profile（或 ~/.profile），每开一个交互式 shell 都会读 ~/.bashrc。所以 alias、提示符放在 bashrc，全局 PATH 追加放在 profile；改完当前窗口不会自动生效，要 `source` 一下或重新登录。", { file: "/etc/profile", level: 52 }),
+  q("config-34", "config", "改了 ~/.bashrc 之后，想让当前这个窗口立刻生效，最常用的做法是？", [
+    "source ~/.bashrc（也可以写成 . ~/.bashrc）",
+    "reboot —— 必须重启机器",
+    "退出所有终端再重开，当前窗口不可能生效",
+    "把 .bashrc 复制一份到 /etc 下",
+  ], 0, "`source`（等价于 `.`）会在当前 shell 里逐行执行这个文件，所以新的 alias、变量立刻可用。退出重开会话也能生效，但没必要；重启机器更是杀鸡用牛刀。", { file: "/etc/profile", level: 52 }),
+  q("config-35", "config", "systemd 的 unit 文件分成几段，分别是？", [
+    "三段：[Unit] 描述与依赖、[Service] 怎么跑这个进程、[Install] 开机自启怎么接",
+    "两段：[Config] 配置、[Run] 运行",
+    "四段：[Unit] [Service] [Timer] [Install]",
+    "没有分段，全是 key = value 的平铺配置",
+  ], 0, "unit 文件用 `[段名]` 分组：[Unit] 写 Description、After、Wants 这类「这是什么、依赖谁」；[Service] 写 Type、User、WorkingDirectory、ExecStart、Restart；[Install] 写 WantedBy，决定 `systemctl enable` 建哪个符号链接。", { file: "/usr/lib/systemd/system/check-disk.service", level: 53 }),
+  q("config-36", "config", "unit 的 [Service] 里 ExecStart= 写的是什么？", [
+    "启动进程的完整命令行（必须用绝对路径，不经过 shell）",
+    "启动脚本所在目录",
+    "服务监听的端口",
+    "允许执行这条命令的用户",
+  ], 0, "ExecStart 是「怎么把它拉起来」：`ExecStart=/usr/bin/java -jar target/ops-api-1.0.0.jar`。它是直接 execve 执行、不经过 shell，所以可执行文件要用绝对路径，重定向符号（>、|）和通配符也不会被解释。", { file: "/usr/lib/systemd/system/check-disk.service", level: 53 }),
+  q("config-37", "config", "unit 里 WorkingDirectory= 的作用是？", [
+    "设定进程的工作目录 —— 命令里的相对路径都以它为基准",
+    "指定日志写到哪里",
+    "指定服务安装在哪台机器上",
+    "声明这个 unit 属于哪个用户",
+  ], 0, "服务由 systemd 拉起时默认工作目录是 /，代码里写相对路径（如 `target/ops-api-1.0.0.jar`、`./app.log`）就会找不到。所以要先 `WorkingDirectory=/srv/ops-api` 再用相对路径 —— 这也是「手动 java -jar 能跑、systemd 跑就报找不到文件」的常见原因。", { file: "/usr/lib/systemd/system/check-disk.service", level: 53 }),
+  q("config-38", "config", "unit 里 `User=deploy` 决定了什么？", [
+    "服务进程以哪个身份运行 —— 查权限问题先看它",
+    "谁能 systemctl start 这个服务",
+    "谁能读这个 unit 文件",
+    "登录这台机器用哪个账号",
+  ], 0, "`User=` 是进程的属主身份：以 deploy 跑，读不了只有 root 能读的文件就是 Permission denied。用 root 跑服务方便但危险（进程被攻破就等于系统被攻破），所以生产上一般都用专用普通用户。", { file: "/usr/lib/systemd/system/check-disk.service", level: 53 }),
+  q("config-39", "config", "unit 里 `Restart=on-failure` 的含义是？", [
+    "进程非正常退出（崩溃、非 0 退出码）时自动重启",
+    "每次重启机器都自动启动这个服务",
+    "启动失败时自动重装这个软件包",
+    "故障时自动发告警邮件",
+  ], 0, "Restart 管的是「挂了要不要拉起来」：no 不管、on-failure 异常退出才拉、always 退出就拉。而「开机会不会自动起」是另一件事，由 [Install] 的 WantedBy + `systemctl enable` 决定 —— 两个概念常常被混在一起。", { file: "/usr/lib/systemd/system/check-disk.service", level: 53 }),
+  q("config-40", "config", "unit 里 EnvironmentFile= 和 Environment= 的区别是？", [
+    "EnvironmentFile 指向一个 KEY=VALUE 文件（如 /etc/default/xxx），Environment 直接在 unit 里写变量",
+    "Environment 读文件，EnvironmentFile 写文件",
+    "两者完全等价，只是新旧写法",
+    "EnvironmentFile 只能被 root 读，Environment 人人可读",
+  ], 0, "`Environment=PORT=8080` 把变量写死在 unit 里；`EnvironmentFile=/etc/default/ops-chat` 让 systemd 去读那个文件、逐行当作变量注入。把「配置」和「启动方式」分开的好处是：改端口只动 /etc/default 下的文件，不动 unit。文件里少一个必需变量，进程一起来就崩 —— 这正是 FastAPI 那关的坑。", { file: "/etc/default/ops-chat", level: 53 }),
+  q("config-41", "config", "改完 unit 文件、还没重启服务，为什么必须先 `systemctl daemon-reload`？", [
+    "systemd 把 unit 缓存起来了，不 reload 它还在用旧内容（甚至认不出新文件）",
+    "daemon-reload 会顺便重启服务，一步到位",
+    "daemon-reload 是语法检查，不通过就不让改",
+    "其实没必要，systemctl 每次都重新读文件",
+  ], 0, "systemd 自己在内存里保存 unit 的定义，磁盘改了它不会自动重新解析。新写的 unit 不 reload 会报 `Unit not found`，改过的 unit 不 reload 等于没改。注意 daemon-reload 只是「重读配置」，不重启进程 —— 想让新配置生效还要 restart。", { file: "/usr/lib/systemd/system/check-disk.service", level: 53 }),
+  q("config-42", "config", "软件包自带的 unit 和自己写的 unit，通常分别放在？", [
+    "包自带在 /usr/lib/systemd/system/，自己写的放 /etc/systemd/system/（同名时 /etc 优先）",
+    "包自带在 /etc/systemd/system/，自己写的放 /usr/lib/systemd/system/",
+    "都放 /etc/systemd/system/，靠文件名区分",
+    "都放 /var/lib/systemd/，靠权限区分",
+  ], 0, "这是「包管理的文件」和「管理员改的文件」分离：/usr/lib/systemd/system/ 归 dpkg/apt 管，安装包自带；/etc/systemd/system/ 是管理员的地盘，同名 unit 会覆盖包里的那份。所以升级软件不会把你的自定义配置冲掉。", { file: "/usr/lib/systemd/system/check-disk.service", level: 53 }),
+  q("config-43", "config", "nginx.conf 的结构层次大致是？", [
+    "全局指令 → events{} → http{ include …; server{ listen/server_name; location{…} } }",
+    "server{} 在最外层，里面才是 http{} 和 events{}",
+    "纯 KEY=VALUE，没有嵌套",
+    "按行号顺序执行，和嵌套无关",
+  ], 0, "nginx 配置是块状嵌套：全局区（user、worker_processes）、events{} 管连接、http{} 管 HTTP，server{} 表示一个站点（listen 端口 + server_name 域名），location{} 按路径决定请求怎么处理。缩进不影响语义，大括号的层级才影响。", { file: "/etc/nginx/nginx.conf", level: 53 }),
+  q("config-44", "config", "nginx.conf 里 `include /etc/nginx/conf.d/*.conf;` 这行的作用是？", [
+    "把那个目录下所有 .conf 文件都读进来当作配置的一部分",
+    "把日志输出到 conf.d 目录",
+    "禁止 conf.d 目录里的配置生效",
+    "声明 conf.d 是备份目录",
+  ], 0, "include 就是「照抄进来」：每个站点单独写一个文件放进 conf.d/，主配置一行 include 就全加载了。所以「新建的站点配置没生效」时，第一件事是确认主配置里有没有 include 那个目录、文件后缀对不对。", { file: "/etc/nginx/nginx.conf", level: 53 }),
+  q("config-45", "config", "nginx 静态站里的 `try_files $uri /index.html;` 解决什么问题？", [
+    "把「磁盘上不存在的路径」交给 index.html，让前端路由接管（否则刷新深链接就是 404）",
+    "给静态资源加缓存",
+    "把 HTTP 请求重定向到 HTTPS",
+    "压缩响应内容",
+  ], 0, "SPA 只有 index.html 一个页面，路由在前端。用户直接访问 /orders 时磁盘上没有这个文件，nginx 会 404；try_files 先试 $uri（文件本身），找不到就交给 /index.html，前端路由再渲染出 /orders 页面。", { file: "/etc/nginx/nginx.conf", level: 45 }),
+  q("config-46", "config", "location 里 proxy_pass 的作用是？", [
+    "把请求转发给上游服务（如 http://127.0.0.1:8080），响应再回给客户端",
+    "把请求重定向到另一个域名（浏览器地址会变）",
+    "把静态文件映射出来",
+    "限制只有内网 IP 能访问",
+  ], 0, "proxy_pass 是反向代理：浏览器只知道 nginx 的 80 端口，nginx 替它去问 127.0.0.1:8080。上游没在听、或者端口写错，用户看到的就是 502 Bad Gateway。改端口时要同时改应用配置和这里的上游地址。", { file: "/etc/nginx/nginx.conf", level: 45 }),
+  q("config-47", "config", "location 里 alias 和 root 的区别是？", [
+    "alias 用指定路径替换 location 前缀，root 只是把 location 路径拼在后面",
+    "两者完全一样，只是新老写法",
+    "alias 只能配静态文件，root 只能配代理",
+    "root 会把路径拼两遍，所以永远别用它",
+  ], 0, "`location /admin/ { alias /var/www/admin/; }` 会把 /admin/logo.png 映射到 /var/www/admin/logo.png；同样位置用 root /var/www/admin 会拼成 /var/www/admin/admin/logo.png。子目录部署踩的就是这个坑，而且 alias 末尾的斜杠漏了会再错一层。", { file: "/etc/nginx/nginx.conf", level: 45 }),
+  q("config-48", "config", "YAML（application.yml）靠什么表达层级？", [
+    "缩进 —— 同一缩进级别的键属于同一层，不能混用 Tab",
+    "大括号 {} 和分号 ;",
+    "XML 标签",
+    "行号顺序，和缩进无关",
+  ], 0, "YAML 用缩进表达嵌套（server: 下面缩进两格的 port 就是 server.port），冒号后要有空格，Tab 字符会直接报错。跟 nginx 的花括号、ini 的 [section] 是完全不同的三种风格，改文件前先认出它的规则。", { file: "/srv/ops-api/src/main/resources/application.yml", level: 45 }),
+  q("config-49", "config", ".env 这类环境变量文件的格式要点是？", [
+    "KEY=VALUE 一行一个，等号两边不能有空格，值一般不加引号（加了引号会连着引号一起被读进去）",
+    "用 export KEY=VALUE 写，必须带 export",
+    "必须是 JSON 格式",
+    "缩进决定层级，和 YAML 一样",
+  ], 0, "`DB_PASSWORD=Pr0d-Pay-9f3a21` 这样一行一个。写成 `KEY = VALUE` 时，有些解析器会把 key 和 value 的前后空格也带上（值变成「 VALUE」），引号也可能被当成值的一部分 —— 所以最稳的写法就是等号两边紧贴。", { file: "/srv/payment/.env", level: 47 }),
+  q("config-50", "config", "config.ini 这种文件里 `[server]` 表示什么？", [
+    "分节（section）名 —— 它下面的键都属于这个节",
+    "一个名为 server 的变量",
+    "注释行",
+    "数组的第 server 项",
+  ], 0, "ini 用 `[节名]` 划分区块，下面 `key = value` 属于最近的节，所以同一个键名可以出现在不同节里互不冲突。这台机器的 ~/projects/app/config.ini 就是 `[server]` 和 `[database]` 两节。", { file: "/home/student/projects/app/config.ini", level: 47 }),
+  q("config-51", "config", "crontab、hosts、nginx.conf、sshd_config 这些配置文件的注释符号是？", [
+    "# —— 行首加 # 这一行就不生效（hosts 里也只有 # 能注释）",
+    "// —— C 语言风格",
+    "; —— 分号",
+    "-- —— 双横线",
+  ], 0, "这几类配置文件统一用 `#` 注释，而 ini 用 `;`、Shell 和 Python 用 `#`。遇到「改了配置没生效」，先确认改的那行没有被 # 注释掉 —— 用 `grep -v '#' 文件` 只看有效行。", { file: "/etc/hosts", level: 51 }),
+  q("config-52", "config", "sshd_config 这类配置的格式风格是？", [
+    "一行一个指令，指令名 值，大小写不敏感、没有等号",
+    "KEY=VALUE，和 .env 一样",
+    "YAML 缩进风格",
+    "JSON 格式",
+  ], 0, "`Port 22`、`PermitRootLogin prohibit-password`、`PasswordAuthentication yes` —— 指令和值用空格分开，没有等号、不用引号。会覆盖默认值，所以同一个指令在别处又写一遍，生效的通常是最后一次出现的那个。", { file: "/etc/ssh/sshd_config", level: 53 }),
+  q("config-53", "config", "/etc/hosts.deny 里 `sshd: 203.0.113.7` 的格式是？", [
+    "服务列表 : 主机列表 —— 冒号左边是被保护的服务，右边是被拒绝的来源",
+    "主机 : 端口 —— 左边是 IP，右边是端口",
+    "用户名 : 密码 —— 这是账号表",
+    "目录 : 权限 —— 这是访问控制表",
+  ], 0, "hosts.allow/hosts.deny 的语法是 `服务: 主机`，可以写多个（逗号分隔），如 `sshd: 203.0.113.7`（封单个 IP）、`sshd: 192.168.1.0/24`（只放行办公网段）。deny 里写 ALL: ALL 就是「默认拒绝一切」。", { file: "/etc/hosts.deny", level: 47 }),
+  q("config-54", "config", "一个配置文件应该用哪个工具改？", [
+    "文本编辑器（vim）：改前先 cp 备份，改后按文件类型做校验（nginx -t、mount -a、visudo -c）",
+    "只改完保存就行，不需要任何校验",
+    "必须用专门的图形化工具，vim 改配置文件不安全",
+    "直接 echo >> 追加最安全",
+  ], 0, "配置文件的通用规矩是：先备份（`cp 文件 文件.bak`），再用 vim 改，改完按类型校验 —— nginx 用 `nginx -t`、fstab 用 `sudo mount -a`、sudoers 用 visudo 的语法检查。校验通过再重启服务，出事能立刻用备份回滚。", { file: "/etc/fstab", level: 50 }),
+  q("config-55", "config", "为什么生产环境的配置文件里很少用相对路径？", [
+    "服务的启动目录不一定是项目目录，相对路径会指到别的地方（定时任务、systemd 都是如此）",
+    "相对路径在 Linux 里不被支持",
+    "相对路径只能给 root 用",
+    "相对路径性能更差",
+  ], 0, "cron 的默认工作目录是用户家目录、systemd 是 /，跟你在终端里手动跑的时候完全不同 —— 所以脚本里、unit 里、配置里都写绝对路径（或先设 WorkingDirectory / 在脚本开头 cd）。", { file: "/etc/crontab", level: 54 }),
+  q("config-56", "config", "判断一个配置文件「改完要不要重启服务」，最靠谱的依据是？", [
+    "看这个文件是何时被读取的：启动时读一次（多数字典类配置）就得重启，运行中会重读的才算「热加载」",
+    "看文件大小，越大越需要重启",
+    "看文件权限，644 的不用重启",
+    "一律重启，永远不会错",
+  ], 0, "配置文件分两类：进程启动时读一次并放进内存的（application.yml、unit 文件、.env），改完必须重启进程才生效；运行中支持重新加载的（nginx -s reload、systemctl reload）才能热加载。所以「改了配置没变化」先问自己：这个文件是谁、什么时候读的。", { file: "/srv/ops-api/src/main/resources/application.yml", level: 47 }),
+  q("config-57", "config", "「配置文件里写的端口」和「进程在听的端口」是什么关系？", [
+    "配置只是启动时的依据：进程起来那一刻才决定听哪个端口，改文件不会影响已经在跑的进程",
+    "完全同步，改文件后进程立刻跟着换端口",
+    "配置是结果，进程是原因",
+    "两者无关，端口只能由内核决定",
+  ], 0, "端口是进程启动时 bind 的：改配置后不重启，进程还在老端口上听，新建的连接也还去老端口 —— 这就是「配置改对了但服务没变化」的原因，也是排查 502 时要同时看配置和 `ss -lntp` 的原因。", { file: "/srv/ops-api/src/main/resources/application.yml", level: 45 }),
+  q("config-58", "config", "同一份配置里出现两遍同一个指令（比如两个 Port 22），默认哪次生效？", [
+    "通常是最后一次出现的那个（后面的覆盖前面）",
+    "第一个永远优先",
+    "程序会直接报错退出",
+    "两遍都生效，服务同时听两个端口",
+  ], 0, "绝大多数配置文件（sshd_config、环境变量文件）都是「后写覆盖先写」，所以查「为什么我的设置没生效」时要在文件里搜一遍这个指令：可能下面还有一行覆盖了它（include 进来的文件也算）。", { file: "/etc/ssh/sshd_config", level: 53 }),
+  q("config-59", "config", "「配置文件的字段」和「程序读到的值」对不上时，第一步该做什么？", [
+    "确认你改的是程序真正读的那个文件（同一件事常常有好几处配置，include 目录里可能还有一份）",
+    "直接把服务卸载重装",
+    "把配置文件权限改成 777",
+    "重启机器试试看",
+  ], 0, "典型：改了 nginx 的 sites-available 里的文件，但主配置 include 的是 conf.d/*.conf，文件根本没被加载；或者改了 /usr/lib 下的 unit，生效的却是 /etc 下的同名文件。先确认「哪个文件真的被读」，比反复重启有效得多。", { file: "/etc/nginx/nginx.conf", level: 53 }),
+  q("config-60", "config", "下面哪种写法在配置文件里最容易埋下「以后读不懂」的坑？", [
+    "把关键字段留空或全靠默认值，还不写注释说明它是什么",
+    "每行都写清楚这个字段管什么",
+    "改配置前先备份",
+    "把不同环境的配置分开放在不同文件里",
+  ], 0, "配置是给人看的：留空、全靠默认、没有注释，三个月后（包括自己）没人知道这个值为什么这么写，就不敢改。生产习惯是「改了哪一行就留一行注释说明原因」，事故复盘时才查得动。", { file: "/srv/payment/config.yml", level: 47 }),
+
+  // ══════════════════════════════════════════════════════════════
+  // ⏰ 定时任务
+  // ══════════════════════════════════════════════════════════════
+  q("cron-01", "cron", "crontab 一行的五个时间字段，顺序是？", [
+    "分 时 日 月 周",
+    "时 分 日 月 周",
+    "分 时 周 月 日",
+    "日 月 周 时 分",
+  ], 0, "固定是「分 时 日 月 周」（口诀：分时日月周）。常见的错法是把它当成「日月周年」或把时和分写反 —— `0 9 * * *` 是每天 9:00，写成 `9 0 * * *` 就变成每天 0:09 了。", { file: "/etc/crontab", level: 55 }),
+  q("cron-02", "cron", "`*/5 * * * *` 表示？", [
+    "每隔 5 分钟执行一次",
+    "每小时的 5 分执行一次",
+    "一天执行 5 次",
+    "5 分钟内执行完",
+  ], 0, "`*/n` 是「步进」：从范围最小值开始，每隔 n 个单位。放在分钟位就是「0、5、10、…、55 分」，所以是每 5 分钟一次。如果写成 `5 * * * *` 那就只是每小时的第 5 分钟 —— 多一个斜杠，频率完全不同。", { file: "/etc/cron.d/sysstat", level: 55 }),
+  q("cron-03", "cron", "`0 9 * * 1-5` 表示？", [
+    "周一到周五每天 9:00 执行",
+    "每月 1 到 5 号的 9:00 执行",
+    "每天 9:00 到 1:05 之间执行",
+    "每月 9 号到 5 号执行",
+  ], 0, "第五个字段是「周」（0 和 7 都表示周日），`1-5` 就是周一到周五。这正好是「工作日早 9 点」的写法；要写成「每月 1-5 号」得放在第三个字段（日）上：`0 9 1-5 * *`。字段位置错了，任务跑的日子就全错了。", { file: "/etc/crontab", level: 57 }),
+  q("cron-04", "cron", "`0 3 * * 0` 里的最后一个 0 表示？", [
+    "周日（0 和 7 都表示周日）",
+    "不限定星期，每天都跑",
+    "第 0 周，也就是每月第一周",
+    "凌晨 0 点",
+  ], 0, "周字段的取值范围是 0-7，其中 0 和 7 都是周日。表达式从右往左第二个 `*` 才是月份 —— 所以 `0 3 * * 0` 是「每周日凌晨 3 点」，而不是「每天 3 点」。", { file: "/etc/crontab", level: 55 }),
+  q("cron-05", "cron", "`1,3,5` 这种写法在 crontab 里表示？", [
+    "枚举：只在这三个值上执行（如 1 分、3 分、5 分）",
+    "范围：从 1 到 5 全都执行",
+    "步进：每 1、3、5 个单位执行一次",
+    "三个字段的合并写法",
+  ], 0, "三种写法的区别：`1,3,5` 是枚举（只有这三个）、`1-5` 是范围（1、2、3、4、5 全都要）、`*/5` 是步进（0、5、10…）。想「每 5 分钟的第 1、3 分钟」这种不存在的东西时，先想清楚要的是哪一种。", { file: "/etc/crontab", level: 55 }),
+  q("cron-06", "cron", "`1-15/2` 表示？", [
+    "在 1 到 15 的范围内每隔 2 个：1、3、5、…、15",
+    "1 到 15 分钟之间随便挑一秒",
+    "每月 1 号和 15 号的 2 点",
+    "这是非法写法，crontab 不认",
+  ], 0, "范围和步进可以组合：`1-15/2` = 从 1 开始、到 15 为止、每次加 2，即 1,3,5,7,9,11,13,15。这类写法在「每两小时一次的巡检」之类场景里很常见。", { file: "/etc/crontab", level: 55 }),
+  q("cron-07", "cron", "日字段和周字段都写了具体值（例如 `0 0 1 * 1`），Linux 的 cron 怎么理解？", [
+    "两个条件是「或」：每月 1 号 或者 每周一都会执行",
+    "两个条件是「与」：只有既是 1 号又是周一时才执行",
+    "后一个会覆盖前一个，只有周一生效",
+    "这是非法组合，crontab 会拒绝",
+  ], 0, "POSIX 规定：日和周如果都不是 `*`，则满足任一条件就执行（OR）；如果其中一个为 `*`，另一个按 AND 走。想表达「1 号且是周一」必须自己在脚本里再判断一次 —— 这是最容易写错语义的地方之一。", { file: "/etc/crontab", level: 55 }),
+  q("cron-08", "cron", "`@daily /usr/local/bin/backup.sh` 和哪种写法等价？", [
+    "`0 0 * * * /usr/local/bin/backup.sh`（@daily/@midnight 都是每天 0 点）",
+    "`* * * * * /usr/local/bin/backup.sh`（每分钟一次）",
+    "`0 12 * * * /usr/local/bin/backup.sh`（每天中午）",
+    "宏写法不被支持，必须写五个字段",
+  ], 0, "cron 支持几个宏：@reboot（开机时）、@hourly、@daily（=@midnight）、@weekly、@monthly、@yearly（=@annual）。它们只是常见表达式的简写，可读性更好，但 @reboot 只在本机启动时触发一次 —— 重启前跑过就不补跑。", { file: "/etc/crontab", level: 56 }),
+  q("cron-09", "cron", "`crontab -l` 打出 `no crontab for student`，说明？", [
+    "这个用户此刻没有任何定时任务（还没建过，或被删了）",
+    "crontab 服务没启动",
+    "列表被权限挡住了，需要 sudo",
+    "这个用户被禁止使用定时任务",
+  ], 0, "「没有计划表」的提示就是这个。刚 `crontab -r` 删完、或者从来没建过，都会看到它。想看别人的要加 `-u`（并且得是 root）：`sudo crontab -l -u root`。", { file: "/var/spool/cron/crontabs/student", level: 54 }),
+  q("cron-10", "cron", "编辑自己的定时任务，正确命令是？", [
+    "crontab -e（打开编辑器，保存退出后新任务才安装）",
+    "vim /etc/crontab（直接改系统那个文件）",
+    "crontab -l 然后 echo 进去",
+    "service cron edit",
+  ], 0, "`crontab -e` 会把你自己的计划表用编辑器打开（`EDITOR` 决定用哪个编辑器），保存退出时才真正安装。直接改 /etc/crontab 是另一回事（那是系统级计划表，要 root、也要写 user 列）。", { file: "/var/spool/cron/crontabs/student", level: 56 }),
+  q("cron-11", "cron", "`crontab -r` 的行为里，哪一点最需要当心？", [
+    "它直接删掉整张计划表，不提示、不确认、也没有回收站",
+    "它只删掉今天要执行的任务",
+    "它会先把任务备份到 /tmp 再删",
+    "它只能删当前用户的任务，所以很安全",
+  ], 0, "`crontab -r` = remove，删掉**该用户的全部**计划表，没有任何确认。打错一个字母（本想 `-e`）就全没了，而且 crontab 里没有备份。生产环境通常会先 `crontab -l > ~/crontab.bak` 存一份再操作。", { file: "/var/spool/cron/crontabs/student", level: 60 }),
+  q("cron-12", "cron", "学生账号执行 `crontab -u root -l` 会看到什么？", [
+    "crontab: must be privileged to use -u —— 只有 root 才能操作别人的计划表",
+    "正常列出 root 的任务",
+    "列出自己的任务，-u 被忽略",
+    "提示 root 用户不存在",
+  ], 0, "`-u` 是「替哪个用户操作」，属于特权操作：普通用户只能用 `crontab -u 自己`（等价于不写 -u）。能看到别人计划表就等于能读到别人的运维安排，所以内核级别的限制是必须的。", { file: "/var/spool/cron/crontabs/root", level: 58 }),
+  q("cron-13", "cron", "定时任务的脚本里为什么建议写绝对路径？", [
+    "cron 执行时的 PATH 很短、工作目录也不是项目目录，相对路径和命令名都可能找不到",
+    "因为相对路径在 Linux 里被禁用",
+    "因为 cron 只接受以 / 开头的内容",
+    "因为绝对路径执行更快",
+  ], 0, "cron 的环境和你登录的终端完全不同：PATH 通常只有 /usr/bin:/bin，工作目录是用户家目录。所以脚本写 `/usr/local/bin/backup.sh`、脚本内部用 `/data/...` 这种绝对路径。手工跑成功、定时就失败，十有八九是这个原因。", { file: "/etc/crontab", level: 56 }),
+  q("cron-14", "cron", "任务明明配好了却「什么都没发生」，第一步该查什么？", [
+    "先确认 cron 服务在跑（systemctl is-active cron），再看表达式和命令路径是否真的存在",
+    "先把机器重启一遍",
+    "先把 crontab 删掉重写",
+    "先改系统时间试试",
+  ], 0, "排错的顺序是从外到内：cron 服务是否活着 → 表达式有没有写错（周 8、分 60 都会被拒）→ 命令/脚本路径是否存在、是否有执行权限 → 任务自身的输出。跳过前三步直接改配置，往往改的不是真正的原因。", { file: "/etc/crontab", level: 54 }),
+  q("cron-15", "cron", "任务执行时的输出（echo 的内容、报错）默认去哪了？", [
+    "作为邮件发给计划表所属的用户（本地邮箱），所以「没有日志」往往是真的没输出或没配重定向",
+    "自动写到 /var/log/cron.log",
+    "直接丢弃，什么都不做",
+    "写到执行命令时所在的目录",
+  ], 0, "cron 会把任务的输出通过邮件投给用户 —— 容器/最小化系统上没有邮件系统，输出就等于丢了。所以生产脚本一般自己重定向：`>> /var/log/backup.log 2>&1`（`2>&1` 把错误也并进同一个文件）。这也是「定时任务没日志可查」的根因。", { file: "/etc/crontab", level: 56 }),
+  q("cron-16", "cron", "想在计划表里彻底关掉 cron 的邮件，可以写？", [
+    "MAILTO=\"\" —— 变量行，空值表示不发送",
+    "NoMail=1",
+    "在每行末尾加 -n",
+    "把 /var/spool/mail 删掉",
+  ], 0, "计划表开头可以写变量行：`MAILTO=\"\"` 关闭邮件、`MAILTO=\"ops@example.com\"` 改成发给别人、`PATH=...` 补搜索路径、`SHELL=/bin/bash` 换解释器。注意变量行**没有五个时间字段**，别把它当任务行写。", { file: "/etc/crontab", level: 54 }),
+  q("cron-17", "cron", "cron 的五个时间字段，取值范围配对正确的是？", [
+    "分 0-59、时 0-23、日 1-31、月 1-12、周 0-7",
+    "分 1-60、时 1-24、日 0-31、月 0-12、周 1-7",
+    "分 0-60、时 0-24、日 1-31、月 1-13、周 0-7",
+    "全部都是 0-99，由程序自己判断",
+  ], 0, "分是 0-59（没有 60）、时是 0-23（没有 24）、日是 1-31（没有 0）、月是 1-12、周是 0-7。写越界不会「自动修正」，crontab 会拒绝安装：`bad minute`、`bad day-of-month`、`bad month`、`bad day-of-week`。", { file: "/etc/crontab", level: 59 }),
+  q("cron-18", "cron", "在计划表里写了 `0 9 * * 8`，保存时会怎样？", [
+    "报 bad day-of-week，并提示 errors in crontab file, can't install. —— 整张表都不会安装",
+    "静默忽略这一行，其他行照常安装",
+    "自动把 8 当作 1（周一）",
+    "能装上，但永远不会触发",
+  ], 0, "周字段最大是 7，8 越界 → `bad day-of-week`；关键是**整张表都不会安装**（不是跳过一行），所以同一次改的其他任务也一起失效了。校验不通过时编辑器不会退出，改对再 `:wq`。", { file: "/var/spool/cron/crontabs/student", level: 59 }),
+  q("cron-19", "cron", "一行里只写了 `0 9 * *`（只有四个时间字段），crontab 会？", [
+    "报 bad minute（字段数不够），拒绝安装整张表",
+    "自动把缺失的周字段补成 *",
+    "把同一行当成命令的一部分",
+    "按天执行，周字段可选",
+  ], 0, "五个时间字段一个都不能少：少一个就会在「本应出现字段的位置」看到命令文本，于是解析出一个非法的分钟值。这就是 `\"…/crontabs/student\":2: bad minute` 这类报错的来路 —— 冒号前是文件、中间是行号。", { file: "/var/spool/cron/crontabs/student", level: 59 }),
+  q("cron-20", "cron", "用户 crontab 和 `/etc/crontab` 最直观的区别是？", [
+    "系统级那张（/etc/crontab、/etc/cron.d/*）多一列用户，用户自己的没有",
+    "用户 crontab 的时间字段有六个",
+    "系统级的不能写命令，只能写脚本路径",
+    "/etc/crontab 的行序是从下往上读",
+  ], 0, "「谁执行」这件事：系统级计划表是给多个用户安排任务用的，所以必须有 user 列（5 字段 + user + 命令）；用户 crontab 里身份已经从 `-u`/当前用户确定了，所以只有 5 字段 + 命令。三处地方的表达式部分完全一样。", { file: "/etc/crontab", level: 54 }),
+  q("cron-21", "cron", "cron 任务里命令包含百分号 `%` 会有什么麻烦？", [
+    "cron 会把 % 当成换行（后面当作标准输入），要正常使用得写成 \\%",
+    "% 会被当成通配符展开成文件名",
+    "% 是注释符号，后面内容全被忽略",
+    "没有任何影响",
+  ], 0, "这是 cron 特有的规则：命令行里的第一个未转义 `%` 之后的内容会被送进命令的标准输入 —— 比如 `date +\\%F` 才是对的。日期格式化这种常见需求最容易撞上，遇到「任务行为不对」要留意 % 是否被吞。", { file: "/etc/crontab", level: 56 }),
+  q("cron-22", "cron", "`/etc/cron.d/` 目录下的文件有什么硬性要求？", [
+    "文件名里不能有点号（不含扩展名）、权限 644、不能带执行位，否则 cron 会跳过它",
+    "必须是 .sh 结尾的 shell 脚本",
+    "必须由 root 属主并且 777",
+    "必须放在子目录里按天分类",
+  ], 0, "这是「系统任务小文件」的规矩：加扩展名（如 backup.conf）会让 cron 忽略它 —— 因为 cron 用文件名是否含 `.` 来跳过打点/临时文件。权限上带执行位或组写权限也会被跳过，属于安全设计。", { file: "/etc/cron.d/sysstat", level: 54 }),
+  q("cron-23", "cron", "让任务每 10 分钟跑一次，且只在 1 号到 15 号的 8 点到 18 点之间，写法是？", [
+    "*/10 8-18 1-15 * *",
+    "10 * 8-18 1-15 *",
+    "*/10 1-15 8-18 * *",
+    "10 8-18 * * 1-15",
+  ], 0, "先按「分 时 日 月 周」定位：分=`*/10`、时=`8-18`、日=`1-15`、月=`*`、周=`*`。顺序错位是这类题唯一的坑 —— 把日放到时位、周放到日位，语法上都合法，但语义完全变形。", { file: "/etc/crontab", level: 55 }),
+  q("cron-24", "cron", "一个任务需要「每天凌晨 2 点执行且执行期间不许有第二个实例」，最需要补的是？", [
+    "脚本内部的锁（如 flock 或判断 pid 文件），避免上一次没跑完又起一个",
+    "把时间改成 2:00:00 精确到秒",
+    "把 cron 服务重启一遍",
+    "把命令改成相对路径",
+  ], 0, "cron 没有「上次没跑完就别再起」的能力 —— 它只看时间到了就执行。备份、清理这类耗时任务一旦重叠，会互相踩文件、抢磁盘。所以脚本里要自己做互斥（flock、pid 文件），这是运维脚本的标准配置。", { file: "/etc/crontab", level: 54 }),
+  q("cron-25", "cron", "cron 用的是哪个时区？", [
+    "系统时区（/etc/localtime），所以「任务晚/早了几小时」先查时区——容器里尤其常见 UTC",
+    "永远是 UTC，和系统时区无关",
+    "每个用户自己的时区，由 ~/.bashrc 决定",
+    "由 crontab 里第一条任务的执行结果决定",
+  ], 0, "cron 按系统本地时间判断「到点了吗」。容器默认常常是 UTC，于是「凌晨 3 点的备份」在本地时间看是 11 点。跨时区排查时先 `date` 看系统时间、再看是不是 UTC，比反复改表达式有效。", { file: "/etc/crontab", level: 54 }),
+  q("cron-26", "cron", "`crontab -l` 能看到别人安排的任务吗？", [
+    "看不到 —— 它只读当前用户的计划表，看别人要用 -u（需要 root）",
+    "能看到所有人的，-l 就是 list all",
+    "能看到同组的，跨组看不到",
+    "只要 /var/spool/cron 可读就能看到",
+  ], 0, "`-l` 是 list「自己的」：默认用户就是当前身份。/var/spool/cron/crontabs/ 下的文件权限是 600 且目录受保护，普通用户连别人文件都读不到。所以排查「root 的任务怎么没跑」时，得先有 root 权限。", { file: "/var/spool/cron/crontabs/root", level: 58 }),
+  q("cron-27", "cron", "想让任务「每小时的第 15 分」执行，应该写？", [
+    "15 * * * *",
+    "*/15 * * * *",
+    "0 15 * * *",
+    "* 15 * * *",
+  ], 0, "`15 * * * *` = 分字段固定 15，时/日/月/周都是不限 —— 每小时的第 15 分钟（一天 24 次）。`*/15` 是每 15 分钟（一天 96 次），`0 15 * * *` 是每天 15:00 —— 三个含义天差地别，这是 crontab 题里最容易选错的一类。", { file: "/etc/crontab", level: 55 }),
+  q("cron-28", "cron", "定时任务里执行一个「你自己写的、放在家目录」的脚本，最常见的两个坑是？", [
+    "脚本没有执行权限（忘了 chmod +x）、脚本里用了相对路径或依赖 PATH",
+    "脚本必须以 .cron 结尾、必须放在 /etc 下",
+    "脚本必须用 bash 写、不能有中文注释",
+    "脚本不能有输出，否则 cron 会杀掉它",
+  ], 0, "两个坑都指向「cron 的运行环境和你不一样」：文件权限 `-rw-r--r--` 的脚本直接执行会 Permission denied（要么 `chmod +x`，要么在计划表里写成 `bash /path/script.sh`）；脚本里 `./data`、`python` 这种相对写法在家目录下都会失效。", { file: "/etc/crontab", level: 56 }),
+
+  // ══════════════════════════════════════════════════════════════
+  // 🔤 短参数专项（同一个字母在不同命令下完全不同的含义）
+  // ══════════════════════════════════════════════════════════════
+  q("flags-01", "flags", "`ls -l` 里的 l 是什么的缩写？", [
+    "long —— 长格式，给出权限、属主、大小、时间",
+    "lines —— 显示行数",
+    "list all —— 连隐藏文件一起列",
+    "link —— 只显示软链接",
+  ], 0, "`-l` 在 ls 里是 long：`-rw-r--r-- 1 student student 1234 May 10 09:00 a.txt`。想看隐藏文件是 `-a`，想递归是 `-R`，想按时间排是 `-t` —— 一个字母一个含义，别把 ls -l 当成「显示行数」（那是 wc -l）。", { file: "/etc/passwd", level: 47 }),
+  q("flags-02", "flags", "`wc -l 文件` 里的 l 是什么？", [
+    "lines —— 只输出行数",
+    "long —— 输出详细信息",
+    "list —— 列出所有字段",
+    "lowercase —— 忽略大小写",
+  ], 0, "wc 的 -l/-w/-c 分别是行数/词数/字节数。同一个 `-l` 在 ls 里是 long、在 grep 里是「只列文件名」、在 wc 里是行数 —— 记忆方法：`-l` 永远是「跟 list/line 有关的那件事」，看命令本身在数什么。", { file: "/etc/passwd", level: 62 }),
+  q("flags-03", "flags", "`grep -l 关键词 *.log` 的输出是？", [
+    "只列出「哪些文件里包含它」，不打印匹配到的行",
+    "只打印匹配的行，不给文件名",
+    "打印匹配行并显示行号",
+    "统计一共匹配了多少行",
+  ], 0, "grep 的 -l 是 files-with-matches（小写 L）：在几十个日志里找「哪个文件提到了这个错误」，一条命令列出文件名就够了，不用把匹配行全刷屏。要行号是 -n、要计数是 -c、要反选是 -v。", { file: "/var/log/syslog", level: 62 }),
+  q("flags-04", "flags", "`grep -v 关键词 文件` 做什么？", [
+    "反选：打印**不**匹配的行",
+    "反向搜索：从文件末尾往前找",
+    "只匹配整个单词，不允许部分匹配",
+    "详细模式，打印匹配上下文",
+  ], 0, "`-v` = invert-match。最常用的场景是「去掉注释和空行看有效配置」：`grep -v '^#' /etc/hosts`。注意它和 `-w`（整词匹配）是两回事 —— -w 是收紧匹配条件，-v 是把结果取反。", { file: "/etc/hosts", level: 51 }),
+  q("flags-05", "flags", "`df -h` 和 `du -h` 里的 -h 是？", [
+    "human-readable —— 把字节换成人读的 K/M/G",
+    "help —— 打印帮助",
+    "hidden —— 包含隐藏项",
+    "high —— 只显示占用高的",
+  ], 0, "`-h` = human-readable：不加时 df/du 给的是 1K 块（20971520），加上就是 20G、1.8G。注意 `--help` 才是帮助；ls 里的 `-h` 也是这个意思（和 -l 搭配时大小显示为 1.8G）。", { file: "/etc/fstab", level: 64 }),
+  q("flags-06", "flags", "`tar -t` 是干什么的？", [
+    "列出包内容清单，不解压（t = list/table）",
+    "测试包的完整性（t = test）",
+    "只解压某个文件（t = target）",
+    "把包按时间顺序排列（t = time）",
+  ], 0, "tar 的三个核心动作：`-c` 创建、`-x` 解包、`-t` 只看清单。看压缩包（.tar.gz）记得配 `-z`：`tar -tzf docs.tar.gz`。`-t` 不会改磁盘上任何东西，所以「不确定包里是什么」时先 -t 看一眼再决定解到哪。", { file: "/home/student/backup/etc-backup.tar.gz", level: 66 }),
+  q("flags-07", "flags", "`ls -a` 和 `ls -A` 的区别是？", [
+    "-a 连 . 和 .. 一起列，-A 列隐藏文件但跳过 . 和 ..",
+    "两者完全一样",
+    "-a 只列隐藏文件，-A 列全部",
+    "-a 显示属性，-A 显示大小",
+  ], 0, "隐藏文件以 `.` 开头：-a（all）会把 `.`、`..` 这两个目录项也带上，-A（almost-all）跳过它们。日常想「看看有没有 .env、.git」用哪个都行，但写脚本处理输出时 -A 更干净（少两行噪声）。", { file: "/home/student/.bashrc", level: 61 }),
+  q("flags-08", "flags", "`sort -n` 和 `sort` 的区别是？", [
+    "-n 按数值排（9 在 10 前面），不加 -n 按字符串排（10 排在 9 前面）",
+    "-n 按行号排，不加按内容排",
+    "-n 反向排序，不加按正序",
+    "没有区别，-n 是默认行为",
+  ], 0, "默认的 sort 是字典序：`\"10\" < \"9\"`。统计访问次数、磁盘用量这类数字排序**必须加 -n**，否则 1000 会排到 9 前面，排行榜就废了。反序是 -r，按第几列排是 -k，去重是 -u。", { file: "/var/log/nginx/access.log", level: 65 }),
+  q("flags-09", "flags", "`cp -v` 加了会有什么变化？", [
+    "每复制一个文件就打印一行 'a.txt' -> 'backup/a.txt'",
+    "复制速度更快",
+    "复制后自动校验文件内容",
+    "遇到同名文件先问一句再覆盖",
+  ], 0, "`-v` = verbose（详细的）。同一个 -v 在 `rm -v`、`mv -v`、`tar -v` 里都是「把正在做的事念出来」，和 `-V`（版本）不是一回事。要注意「覆盖前先问」是 `-i`，别和 -v 混。", { file: "/home/student/notes.txt", level: 63 }),
+  q("flags-10", "flags", "`rm -r` 里的 r 是什么？", [
+    "recursive —— 递归删目录及其内容",
+    "read-only —— 删除只读文件",
+    "reverse —— 从下往上删",
+    "resource —— 释放资源",
+  ], 0, "rm 默认不能删目录（`rm: cannot remove 'dir': Is a directory`），必须 `-r` 递归进去逐个删。`-f` 是强制（不存在也不报错、不提示），所以 `rm -rf` 合起来就是「递归、强删」—— 打错路径的代价是无法恢复，用前一定要看清路径。", { file: "/home/student/temp", level: 63 }),
+  q("flags-11", "flags", "`ln -s 目标 链接名` 里的 s 是？", [
+    "symbolic —— 建软链接（快捷方式），而不是硬链接",
+    "safe —— 安全模式下建链接",
+    "soft —— 软删除",
+    "size —— 显示链接大小",
+  ], 0, "不加 -s 建的是硬链接（同一份数据多一个名字，不能跨文件系统、不能指向目录）；加 `-s` 建的是软链接（一个存路径的小文件，可以指向目录、跨盘）。`ls -l` 看软链接长这样：`link -> /home/student/a.txt`。", { file: "/etc/nginx/sites-enabled/default", level: 24 }),
+  q("flags-12", "flags", "`tail -f 日志` 里的 f 是？", [
+    "follow —— 一直盯着文件，有新内容就打印出来",
+    "force —— 强制打开被占用的文件",
+    "file —— 指定文件名",
+    "fast —— 快速读取",
+  ], 0, "`-f` 是实时跟踪，Ctrl+C 退出，排障时开一个窗口挂着它看新的报错。想看结尾 N 行是 `-n 20`，两个可以一起用：`tail -n 20 -f app.log`（先给最后 20 行，再继续跟）。", { file: "/var/log/syslog", level: 10 }),
+  q("flags-13", "flags", "`free -h` 与 `free -m` 的差别是？", [
+    "-h 人读单位（如 1.8Gi），-m 以 MiB 为单位显示整数",
+    "-h 显示历史记录，-m 显示最大值",
+    "两者完全一样",
+    "-m 只显示内存，-h 只显示交换分区",
+  ], 0, "free 的常用单位参数：`-b` 字节、`-k` KiB（默认）、`-m` MiB、`-g` GiB、`-h` 自动选人读单位。同一条命令不同单位下数字不同、含义相同 —— 报障时一定要带上用了哪个参数。", { file: "/proc/meminfo", level: 64 }),
+  q("flags-14", "flags", "`ls -t` 会改变什么？", [
+    "按修改时间排序，最新的排在最前面",
+    "只显示今天修改过的文件",
+    "显示每个文件的修改时间戳（精确到秒）",
+    "按文件大小排序",
+  ], 0, "`-t` = sort by modification time（新的在前），常和 `-l` 一起用来「找最近改过的东西」。按大小排是 `-S`，反序是 `-r`，所以 `ls -lt`、`ls -ltr`（最旧的在前）是排查日志、找最近改动时最常用的两个组合。", { file: "/var/log", level: 61 }),
+  q("flags-15", "flags", "`ls -R` 的作用是？", [
+    "递归列出所有子目录的内容",
+    "只列出可读的文件",
+    "按大小反序排列",
+    "显示软链接指向的真实路径",
+  ], 0, "`-R`（recursive）会把每个子目录也摊开列一遍，输出很长 —— 大目录里更适合用 `find` 或 `tree`。软链接指向哪里是 `-l` 或 `readlink` 看的，别把 -R 和 -L（跟随链接）混。", { file: "/home/student/projects", level: 61 }),
+  q("flags-16", "flags", "`ls -i` 显示的是什么？", [
+    "inode 号 —— 文件在文件系统里的真实身份编号",
+    "文件的行数（i 是 item 数）",
+    "文件被访问过多少次",
+    "文件的权限位数字",
+  ], 0, "inode 号是文件的「物理编号」：两个不同路径的 inode 相同，说明它们是同一个文件（硬链接）。`df -i` 看的是 inode 用量 —— 磁盘还有空间但 inode 用尽，同样会报「设备上没有空间」。", { file: "/etc/fstab", level: 61 }),
+  q("flags-17", "flags", "`grep -n 关键词 文件` 相比不加 -n 多了什么？", [
+    "每行前面带上行号（用 vim 跳到那一行很方便）",
+    "只打印匹配了多少行",
+    "忽略大小写",
+    "只匹配整词",
+  ], 0, "`-n` = line-number：输出 `42:ERROR ...`。行号的价值在于「定位」：拿到行号就能 `vim +42 file` 直接跳过去改。计数是 `-c`、忽略大小写是 `-i`、整词是 `-w`、递归是 `-r`。", { file: "/var/log/nginx/error.log", level: 62 }),
+  q("flags-18", "flags", "`grep -c ERROR app.log` 输出的是什么？", [
+    "匹配的行数（一个数字），不出具体行",
+    "匹配到的第几行",
+    "文件总行数",
+    "匹配到的字符个数",
+  ], 0, "`-c` = count：只给数字。注意它数的是「行数」不是「出现次数」—— 同一行里出现三次 ERROR 也只算一行。要数出现次数就得用 `grep -o ERROR app.log | wc -l` 这种组合。", { file: "/var/log/nginx/access.log", level: 65 }),
+  q("flags-19", "flags", "`grep -i error app.log` 与 `grep -v error app.log` 的区别是？", [
+    "-i 忽略大小写匹配（ERROR/Error/error 都算），-v 是反选（打印不含 error 的行）",
+    "-i 是反选，-v 是忽略大小写",
+    "两者都是忽略大小写，-v 多打印行号",
+    "-i 只匹配整词，-v 忽略大小写",
+  ], 0, "这两个字母最容易记反：i = ignore-case（忽略大小写），v = invert（取反）。日志里错误的大小写不统一（ERROR/Error/error），所以排障时 `grep -i` 几乎是标配。", { file: "/var/log/nginx/error.log", level: 62 }),
+  q("flags-20", "flags", "`grep -r panic /var/log/` 做的事情是？", [
+    "递归搜整个目录树里的所有文件，打印哪些文件哪些行命中了",
+    "只在 /var/log 这一层搜，不进入子目录",
+    "反向搜索，打印不含 panic 的行",
+    "只列出包含 panic 的文件名",
+  ], 0, "`-r`（recursive）配合 `-l` 就能只列文件名：`grep -rl panic /var/log/`；配合 `-n` 带行号；配合 `-i` 忽略大小写。注意递归搜索大目录会很慢，范围要给准。", { file: "/var/log", level: 62 }),
+  q("flags-21", "flags", "`ps aux` 里三个字母各是什么？", [
+    "a 所有用户的进程、u 显示属主等信息（user-oriented）、x 连没有控制终端的进程也列出来",
+    "a 全部进程、u 只列自己的、x 排除系统进程",
+    "a 显示内存、u 显示 CPU、x 显示端口",
+    "a 按名称排、u 按用户排、x 按 PID 排",
+  ], 0, "BSD 风格：`a` 放开「只看自己终端」的限制、`u` 切成面向用户的输出（USER/PID/%CPU/%MEM/COMMAND）、`x` 连守护进程这类没有终端的也列。三者加起来才是「全系统所有进程的完整视图」。", { file: "/proc", level: 11 }),
+  q("flags-22", "flags", "`ps -ef` 和 `ps aux` 的差别是？", [
+    "两种风格：-ef 给 PID/PPID/CMD，aux 给 %CPU/%MEM/USER —— 都能看全进程，字段不同",
+    "-ef 只能看自己的进程，aux 能看全部",
+    "-ef 已废弃，推荐 aux",
+    "-ef 显示线程，aux 显示进程",
+  ], 0, "UNIX 风格的 `-ef`（e=every、f=full）多出 PPID（父进程）和 C（调度计数），父子关系看得更清楚；BSD 风格的 `aux` 多出 %CPU/%MEM，找吃资源的那一个更直接。搞清自己要看什么再选。", { file: "/proc", level: 11 }),
+  q("flags-23", "flags", "`head -c 100 文件` 与 `head -n 100 文件` 的区别是？", [
+    "-c 按字节取（前 100 个字节），-n 按行取（前 100 行）",
+    "-c 取中间的，-n 取开头的",
+    "-c 按字符数（中文算一个），-n 按字节数",
+    "两者一样，只是新旧写法",
+  ], 0, "`-c` 是 bytes、`-n` 是 lines：一个 200 行的日志可能有 1 万多字节，`head -c 100` 大概只够看一行多一点。用错单位时现象很直观：输出被从中间截断，甚至截到半个 UTF-8 汉字。", { file: "/var/log/syslog", level: 66 }),
+  q("flags-24", "flags", "`chmod -R 755 目录` 里的 -R 是？", [
+    "recursive —— 目录和它下面所有内容一起改权限",
+    "root —— 只允许 root 执行",
+    "read —— 只加读权限",
+    "reset —— 先重置再设置",
+  ], 0, "不加 -R 只改目录本身（`drwxr-xr-x`），里面的文件权限不变 —— 这就是「网站目录权限改了但里面的文件还是 644/无执行」的原因。要注意 `chmod -R 777` 这种写法会连带把目录下所有文件都变成可执行，是很差的习惯。", { file: "/var/www", level: 26 }),
+  q("flags-25", "flags", "`curl -I https://example.com` 的效果是？", [
+    "只请求响应头（HEAD 请求），看状态码、Content-Type、Server",
+    "下载文件并保存为 example.com",
+    "跟随重定向并打印全部内容",
+    "忽略证书错误",
+  ], 0, "`-I`（大写 i）= HEAD：只要头，不看正文 —— 检查「302 还是 200」「服务活没活」时最省事。小写 `-i` 是「正文之外把头也带上」，两个经常被搞混。`-o 文件` 存盘、`-O` 用远端文件名存盘、`-L` 跟随重定向、`-s` 静默。", { file: "/etc/resolv.conf", level: 28 }),
+  q("flags-26", "flags", "`curl -L` 的作用是？", [
+    "跟随重定向（302 到新地址后继续请求），否则只停在第一跳",
+    "列出响应头",
+    "限制下载速度",
+    "只下载不打印",
+  ], 0, "很多地址会先 301/302 跳一次（http→https、域名跳 www），不加 `-L` 你看到的只是那个跳转响应（可能是空的），于是误判「服务挂了」。和它相邻的：`-o` 输出到文件、`-k` 跳过证书校验、`-v` 打印请求响应全过程。", { file: "/etc/nginx/nginx.conf", level: 28 }),
+  q("flags-27", "flags", "`sort -r` 与 `sort -n` 组合成 `sort -rn` 的效果是？", [
+    "按数值从大到小排 —— 排行榜的标准写法",
+    "按行号从大到小排",
+    "先反序再按数值排，结果等于没排",
+    "按数值排，但去掉重复行",
+  ], 0, "`-n` 决定「怎么比」（数值），`-r` 决定「方向」（倒序）：合起来就是从大到小。做统计时常见链路是 `grep … | sort | uniq -c | sort -rn | head`（统计→去重计数→按次数倒排→取前几名）。", { file: "/var/log/nginx/access.log", level: 65 }),
+  q("flags-28", "flags", "`uniq -c` 使用前为什么一定要先 `sort`？", [
+    "uniq 只合并**相邻**的重复行，不排序的话相同内容分散在各处，去重不干净",
+    "因为 uniq 需要 sort 提供行号",
+    "官方要求必须串联使用，否则报错",
+    "因为 sort 会顺便加 -u 去重",
+  ], 0, "`uniq -c` 是把「连续相同」的行压成一行并计数。日志里同样的 IP 通常分散出现，所以必须先用 `sort` 把它们排到一起：`sort access.log | uniq -c | sort -rn`。少一个 sort，统计结果就是错的。", { file: "/var/log/nginx/access.log", level: 65 }),
+  q("flags-29", "flags", "`cp` 加 `-i` 和加 `-f` 的区别是？", [
+    "-i 覆盖前先问一句，-f 强制覆盖不提示（目标不可写时先删再复制）",
+    "-i 忽略大小写，-f 强制覆盖",
+    "-i 交互式显示进度，-f 后台复制",
+    "两者都表示强制覆盖",
+  ], 0, "`-i` = interactive（问你一句）、`-f` = force（不问，直接覆盖）。`cp -r` 的 -r 是递归（复制目录必须加），`-v` 是把动作念出来。root 用户下不少发行版默认给 cp/rm/mv 加了 -i 别名，所以会出现「脚本里能跑、手敲时卡住等确认」的现象。", { file: "/home/student/notes.txt", level: 63 }),
+  q("flags-30", "flags", "`tar -xzf 包.tar.gz -C /tmp` 里的 -C 是？", [
+    "先切换到 /tmp 再解包 —— 指定解压到哪",
+    "只解压包里的 /tmp 目录",
+    "校验压缩包的完整性",
+    "创建并覆盖（create）",
+  ], 0, "`-C 目录` 是「改到那个目录里再干活」：解包时用它指定落地目录，打包时用它指定「从哪个目录开始打包」。不加 -C 就地解压 —— 在家目录里随手解一个包，会撒一堆文件出来。", { file: "/home/student/backup/etc-backup.tar.gz", level: 66 }),
+  q("flags-31", "flags", "`ssh -p 2222 user@host` 和 `ssh -i key.pem …` 里的 -p 与 -i 分别是？", [
+    "-p 指定端口，-i 指定私钥文件",
+    "-p 指定密码，-i 指定用户名",
+    "-p 指定私钥，-i 指定端口",
+    "-p 保持连接，-i 忽略主机指纹",
+  ], 0, "ssh 的 `-p`（小写）是 port，注意 `scp` 用的也是小写 -p 但含义完全不同（scp -p 是「保留时间戳」，端口要用大写 `-P`）；`-i` 是 identity file（用哪个私钥）。两个都记错时现象是「连不上」或「一直提示输密码」。", { file: "/etc/ssh/sshd_config", level: 53 }),
+  q("flags-32", "flags", "`find /var -type f -name \"*.log\"` 里 -type f 和 -name 分别是？", [
+    "-type 按类型筛（f=普通文件、d=目录、l=软链接），-name 按文件名模式筛",
+    "-type 按文件大小筛，-name 按内容筛",
+    "-type 指定搜索深度，-name 指定属主",
+    "-type 是大小写敏感开关，-name 是正则表达式",
+  ], 0, "find 是「条件叠加」的：路径后面的每个条件都是一个过滤器，多个条件默认是 AND。大小是按 `-size +100M`、属主是 `-user`、时间在 `-mtime` —— 想找「名字像日志且大于 100M 的普通文件」就把它们串起来。", { file: "/var/log", level: 6 }),
+  q("flags-33", "flags", "`df -i` 看的是什么？", [
+    "inode 使用率 —— 空间还有但 inode 满了同样写不进文件",
+    "磁盘的 IO 速度",
+    "每个目录的文件数上限",
+    "只显示已挂载的本地盘",
+  ], 0, "每个文件都要占一个 inode：小文件极多（几十万个小文件）时 `df -h` 看着还有空间，`df -i` 的 IUsed% 已经 100%，新建文件照样报 `No space left on device`。这是「磁盘没满却写不进去」的经典答案。", { file: "/etc/fstab", level: 64 }),
+  q("flags-34", "flags", "同一个 `-u`，在 `sort -u` 和 `crontab -u` 里的意思分别是？", [
+    "sort -u = 去重（unique），crontab -u = 指定操作哪个用户",
+    "两者都是去重",
+    "sort -u = 按用户排，crontab -u = 去重",
+    "两者都是「更新」的意思",
+  ], 0, "短参数没有全局含义，完全由命令自己定义：`sort -u` 是 unique（排完顺带去重）、`crontab -u root` 是 user（替 root 操作，需要特权）、`du -s` 是 summarize（只给总计）、`tail -n +2` 是「从第 2 行开始到末尾」。所以查参数只能查这个命令的 man，不能靠背字母。", { file: "/etc/crontab", level: 58 }),
+
+  // ── APPEND-HERE ──
+];
+
+/** 按分类取题 */
+export function questionsOf(category: QuizCategoryId): QuizQuestion[] {
+  return QUIZ_BANK.filter((item) => item.category === category);
+}
+
+/** 分类里有多少题 */
+export function countOf(category: QuizCategoryId): number {
+  return questionsOf(category).length;
+}

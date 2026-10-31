@@ -1,0 +1,249 @@
+"use client";
+
+import { useState, useEffect, useSyncExternalStore } from "react";
+import {
+  EMPTY_AI_CONFIG,
+  getAIConfigSnapshot,
+  saveAIConfig,
+  subscribeAIConfig,
+  testAIConnection,
+  type AIConfig,
+} from "@/lib/ai-quiz";
+import { levelsByPlatform, platformCatalog, type PlatformId } from "@/lib/platforms";
+import { loadProgress, PROGRESS_EVENT, resetPlatformProgress, resetProgress } from "@/lib/progress";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+
+const platformOrder: PlatformId[] = ["linux", "git", "windows", "docker", "deploy"];
+
+export default function SettingsPage() {
+  // 已保存的配置从 localStorage 订阅着读（服务端渲染时用默认值，不会水合不一致）
+  const stored = useSyncExternalStore(subscribeAIConfig, getAIConfigSnapshot, () => EMPTY_AI_CONFIG);
+  /** 用户正在编辑的内容：没编辑过就用已保存的 */
+  const [draft, setDraft] = useState<AIConfig | null>(null);
+  const config = draft ?? stored;
+  const setConfig = (next: AIConfig) => setDraft(next);
+
+  const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
+  const [testing, setTesting] = useState(false);
+  const [saved, setSaved] = useState(false);
+
+  // ── 闯关进度 ──
+  const [done, setDone] = useState<Record<string, number>>({});
+  /** 正在二次确认的按钮：平台 id 或 "all" */
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const [cleared, setCleared] = useState<string | null>(null);
+
+  useEffect(() => {
+    const sync = () => {
+      const all = loadProgress();
+      const next: Record<string, number> = {};
+      for (const id of platformOrder) next[id] = (all[id]?.levels ?? []).length;
+      setDone(next);
+    };
+    sync();
+    window.addEventListener(PROGRESS_EVENT, sync);
+    return () => window.removeEventListener(PROGRESS_EVENT, sync);
+  }, []);
+
+  useEffect(() => {
+    if (!cleared) return;
+    const timer = setTimeout(() => setCleared(null), 2600);
+    return () => clearTimeout(timer);
+  }, [cleared]);
+
+  const totalDone = platformOrder.reduce((sum, id) => sum + Math.min(done[id] ?? 0, levelsByPlatform[id].length), 0);
+  const totalLevels = platformOrder.reduce((sum, id) => sum + levelsByPlatform[id].length, 0);
+
+  const doClear = (key: string) => {
+    if (key === "all") {
+      resetProgress();
+      setCleared("全部平台的闯关进度已清除");
+    } else {
+      resetPlatformProgress(key as PlatformId);
+      setCleared(`${platformCatalog[key as PlatformId].name} 的进度已清除`);
+    }
+    setConfirming(null);
+  };
+
+  const handleSave = () => {
+    saveAIConfig(config);
+    setSaved(true);
+    setTimeout(() => setSaved(false), 2000);
+  };
+
+  const handleTest = async () => {
+    setTesting(true);
+    setTestResult(null);
+    saveAIConfig(config); // Save first so test can use it
+    const result = await testAIConnection();
+    setTestResult(result);
+    setTesting(false);
+  };
+
+  return (
+    <div className="min-h-screen bg-gradient-tech p-4 md:p-8">
+      <div className="max-w-2xl mx-auto space-y-6">
+        {/* Header */}
+        <div className="space-y-2">
+          <h1 className="text-3xl font-bold text-neon-cyan">⚙️ AI 出题设置</h1>
+          <p className="text-gray-400">配置 AI API 后可以无限生成新的训练题目</p>
+        </div>
+
+        {/* Config Card */}
+        <Card className="card-tech">
+          <CardHeader>
+            <CardTitle className="text-neon-cyan flex items-center gap-2">
+              <span className="text-xl">🔑</span> API 配置
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="space-y-2">
+              <label className="text-sm text-gray-300">API Key</label>
+              <Input
+                type="password"
+                value={config.apiKey}
+                onChange={(e) => setConfig({ ...config, apiKey: e.target.value })}
+                placeholder="sk-..."
+                className="bg-[#111827] border-[#1e293b]"
+              />
+              <p className="text-xs text-gray-500">你的 API Key 仅保存在本地浏览器中，不会上传到任何服务器</p>
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-sm text-gray-300">Base URL</label>
+              <Input
+                type="text"
+                value={config.baseUrl}
+                onChange={(e) => setConfig({ ...config, baseUrl: e.target.value })}
+                placeholder="https://api.openai.com/v1"
+                className="bg-[#111827] border-[#1e293b]"
+              />
+              <p className="text-xs text-gray-500">OpenAI 兼容的 API 地址（支持 OpenAI、DeepSeek、Moonshot 等）</p>
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-sm text-gray-300">模型名称</label>
+              <Input
+                type="text"
+                value={config.model}
+                onChange={(e) => setConfig({ ...config, model: e.target.value })}
+                placeholder="gpt-4o-mini"
+                className="bg-[#111827] border-[#1e293b]"
+              />
+              <p className="text-xs text-gray-500">例如：gpt-4o-mini、deepseek-chat、moonshot-v1-8k</p>
+            </div>
+
+            <div className="flex gap-3 pt-2">
+              <Button onClick={handleSave} className="btn-tech">
+                {saved ? "✓ 已保存" : "保存配置"}
+              </Button>
+              <Button onClick={handleTest} variant="outline" className="btn-tech-outline" disabled={testing}>
+                {testing ? "测试中..." : "测试连接"}
+              </Button>
+            </div>
+
+            {testResult && (
+              <div className={`p-3 rounded-lg border ${testResult.success ? "border-neon-green/30 bg-neon-green/5 text-neon-green" : "border-red-500/30 bg-red-500/5 text-red-400"}`}>
+                {testResult.message}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* Progress management */}
+        <Card className="card-tech">
+          <CardHeader>
+            <CardTitle className="text-neon-cyan flex items-center gap-2">
+              <span className="text-xl">🎯</span> 闯关进度
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <p className="text-xs text-gray-500">
+              进度存在这台电脑的浏览器里（localStorage），换电脑/换浏览器不会同步。已通关 <span className="text-neon-green">{totalDone}</span> / {totalLevels} 关。
+            </p>
+
+            <div className="space-y-2">
+              {platformOrder.map((id) => (
+                <div key={id} className="flex items-center gap-3 rounded-lg border border-[#1e293b] bg-[#111827] px-3 py-2">
+                  <span className="font-mono text-sm text-neon-cyan">{platformCatalog[id].icon}</span>
+                  <span className="flex-1 text-sm text-gray-300">{platformCatalog[id].name}</span>
+                  <span className="font-mono text-xs text-gray-500">{done[id] ?? 0} / {levelsByPlatform[id].length}</span>
+                  {confirming === id ? (
+                    <span className="flex items-center gap-2">
+                      <button className="rounded-md border border-red-500/40 bg-red-500/10 px-2 py-1 text-xs text-red-400" onClick={() => doClear(id)}>确定清除</button>
+                      <button className="rounded-md border border-[#1e293b] px-2 py-1 text-xs text-gray-400" onClick={() => setConfirming(null)}>取消</button>
+                    </span>
+                  ) : (
+                    <button
+                      className="rounded-md border border-[#1e293b] px-2 py-1 text-xs text-gray-400 transition hover:border-red-500/40 hover:text-red-400 disabled:opacity-40"
+                      onClick={() => setConfirming(id)}
+                      disabled={!done[id]}
+                    >
+                      清除
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-3 border-t border-[#1e293b] pt-4">
+              {confirming === "all" ? (
+                <>
+                  <button className="rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-400" onClick={() => doClear("all")}>
+                    确定清除全部进度（5 个平台）
+                  </button>
+                  <button className="rounded-md border border-[#1e293b] px-3 py-2 text-sm text-gray-400" onClick={() => setConfirming(null)}>取消</button>
+                </>
+              ) : (
+                <Button variant="outline" className="btn-tech-outline" onClick={() => setConfirming("all")} disabled={!totalDone}>
+                  🗑 清除全部闯关进度
+                </Button>
+              )}
+              {cleared && <span className="text-xs text-neon-green">✓ {cleared}</span>}
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* Usage Guide */}
+        <Card className="card-tech">
+          <CardHeader>
+            <CardTitle className="text-neon-cyan flex items-center gap-2">
+              <span className="text-xl">📖</span> 使用说明
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3 text-sm text-gray-300">
+            <div className="flex gap-2">
+              <span className="text-neon-cyan font-bold">1.</span>
+              <span>在上方填写你的 AI API Key 和 Base URL</span>
+            </div>
+            <div className="flex gap-2">
+              <span className="text-neon-cyan font-bold">2.</span>
+              <span>点击「测试连接」确认配置正确</span>
+            </div>
+            <div className="flex gap-2">
+              <span className="text-neon-cyan font-bold">3.</span>
+              <span>进入任务模式，选择「AI 生成」即可无限出题</span>
+            </div>
+            <div className="mt-4 p-3 rounded-lg bg-[#111827] border border-[#1e293b]">
+              <p className="text-neon-cyan font-medium mb-2">支持的 API 服务商：</p>
+              <ul className="space-y-1 text-gray-400">
+                <li>• OpenAI — https://api.openai.com/v1</li>
+                <li>• DeepSeek — https://api.deepseek.com/v1</li>
+                <li>• Moonshot — https://api.moonshot.cn/v1</li>
+                <li>• 通义千问 — https://dashscope.aliyuncs.com/compatible-mode/v1</li>
+                <li>• 任何 OpenAI 兼容 API</li>
+              </ul>
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* Back Link */}
+        <div className="text-center">
+          <a href="/lab" className="text-neon-cyan hover:underline text-sm">← 返回训练中心</a>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,421 @@
+"use client";
+
+/* ═══════════════════════════════════════════════════════════════
+   刷题页 —— 一屏一题，选完立刻判对错并展开解析。
+   和闯关（/lab）零耦合：题库是纯数据，成绩存在 ops-center-quiz-v1，
+   不影响 ops-center-progress-v1 一个字节。
+   ═══════════════════════════════════════════════════════════════ */
+
+import Link from "next/link";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams, useRouter } from "next/navigation";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Progress } from "@/components/ui/progress";
+import { BASIC_CATEGORIES, QUIZ_BANK, QUIZ_CATEGORIES, questionsOf, sortByTier, type QuizCategoryId, type QuizQuestion } from "@/lib/quiz-bank";
+import { QUIZ_EVENT, loadQuizProgress, recordQuizAnswer, resetQuizProgress, statsOf, wrongIds, type QuizProgress } from "@/lib/quiz-progress";
+
+/** 一份卷子的范围：全部分类 或 某一个分类 */
+type Scope = "all" | QuizCategoryId;
+/** 出题方式：顺次全刷 / 随机 20 题 / 基础理论专卷 / 只刷错题 */
+type Mode = "all" | "random" | "basics" | "wrong";
+const RANDOM_SIZE = 20;
+const LETTERS = ["A", "B", "C", "D"];
+
+const asScope = (value: string | null): Scope =>
+  QUIZ_CATEGORIES.some((c) => c.id === value) ? (value as QuizCategoryId) : "all";
+const asMode = (value: string | null): Mode =>
+  value === "random" || value === "basics" || value === "wrong" ? value : "all";
+
+export default function QuizPage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-gradient-tech bg-tech-grid" />}>
+      <QuizContent />
+    </Suspense>
+  );
+}
+
+function QuizContent() {
+  const params = useSearchParams();
+  const router = useRouter();
+  const scope = asScope(params.get("cat"));
+  const mode = asMode(params.get("mode"));
+
+  /** 这一轮要做到题目（客户端装配：随机会用到 Math.random，不能放在渲染里，否则水合对不上） */
+  const [deck, setDeck] = useState<QuizQuestion[]>([]);
+  const [index, setIndex] = useState(0);
+  /** 当前这道题选了第几项；null = 还没答 */
+  const [picked, setPicked] = useState<number | null>(null);
+  /** 本轮每题第一次的作答结果（改选不算，避免「试出正确答案」） */
+  const [session, setSession] = useState<Record<string, boolean>>({});
+  const [progress, setProgress] = useState<QuizProgress>({});
+  const [wrongList, setWrongList] = useState<string[]>([]);
+  /** 卷子装配完没有：装配前不显示「这个范围没有题」，免得先闪一下空状态 */
+  const [ready, setReady] = useState(false);
+
+  const refresh = useCallback(() => {
+    setProgress(loadQuizProgress());
+    setWrongList(wrongIds());
+  }, []);
+
+  // 存档只在客户端读，读完挂上监听（别的地方清了成绩这里也要跟着变）
+  // 同一个写法见 challenges/page.tsx：读存档必须等挂载后，不能放在渲染里（服务端没有 localStorage）
+  useEffect(() => {
+    const sync = () => {
+      setProgress(loadQuizProgress());
+      setWrongList(wrongIds());
+    };
+    sync();
+    window.addEventListener(QUIZ_EVENT, sync);
+    return () => window.removeEventListener(QUIZ_EVENT, sync);
+  }, []);
+
+  // 组装卷子：范围 + 出题方式变一次就重来一轮
+  useEffect(() => {
+    const deal = () => {
+      const pool = scope === "all" ? QUIZ_BANK : questionsOf(scope);
+      let next: QuizQuestion[];
+      if (mode === "basics") {
+        // 基础理论专卷：目录含义、参数含义、环境变量这些一问一答的小题，也按 tier 从浅到深
+        const basics = new Set<QuizCategoryId>(BASIC_CATEGORIES);
+        next = sortByTier(QUIZ_BANK.filter((item) => basics.has(item.category)));
+      } else if (mode === "wrong") {
+        const ids = new Set(wrongIds());
+        next = pool.filter((item) => ids.has(item.id));
+      } else if (mode === "random") {
+        const bag = [...pool];
+        for (let i = bag.length - 1; i > 0; i -= 1) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [bag[i], bag[j]] = [bag[j], bag[i]];
+        }
+        next = bag.slice(0, RANDOM_SIZE);
+      } else {
+        // 顺次全刷：小题在前、大题压轴（单个分类内部本来就是由浅入深写的）
+        next = scope === "all" ? sortByTier(pool) : pool;
+      }
+      setDeck(next);
+      setIndex(0);
+      setPicked(null);
+      setSession({});
+      setReady(true);
+    };
+    deal();
+  }, [scope, mode]);
+
+  const current: QuizQuestion | undefined = deck[index];
+  const answered = Object.keys(session).length;
+  const right = Object.values(session).filter(Boolean).length;
+  const finished = ready && deck.length > 0 && index >= deck.length;
+  const empty = ready && deck.length === 0;
+
+  const pick = useCallback((choice: number) => {
+    if (!current || picked !== null) return; // 已经答过就锁定，想重来请点重新开始
+    const ok = choice === current.answer;
+    setPicked(choice);
+    setSession((prev) => (prev[current.id] === undefined ? { ...prev, [current.id]: ok } : prev));
+    recordQuizAnswer(current.id, choice, ok);
+  }, [current, picked]);
+
+  const next = useCallback(() => {
+    if (!current || picked === null) return;
+    setPicked(null);
+    setIndex((n) => n + 1);
+  }, [current, picked]);
+
+  const goto = useCallback((nextScope: Scope, nextMode: Mode) => {
+    const query = new URLSearchParams();
+    if (nextScope !== "all") query.set("cat", nextScope);
+    if (nextMode !== "all") query.set("mode", nextMode);
+    const qs = query.toString();
+    router.replace(qs ? `/quiz?${qs}` : "/quiz", { scroll: false });
+  }, [router]);
+
+  // 键盘：1-4 / A-D 选，Enter 下一题。输入框里不抢键（这条页面上暂时没有，将来加搜索框也不会打架）
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const tag = (event.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA") return;
+      const key = event.key;
+      const byNumber = ["1", "2", "3", "4"].indexOf(key);
+      const byLetter = ["a", "b", "c", "d"].indexOf(key.toLowerCase());
+      const choice = byNumber >= 0 ? byNumber : byLetter;
+      if (choice >= 0) {
+        event.preventDefault();
+        pick(choice);
+      } else if (key === "Enter") {
+        event.preventDefault();
+        next();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [pick, next]);
+
+  const stats = useMemo(() => statsOf(progress), [progress]);
+  const categoryStats = useMemo(
+    () => QUIZ_CATEGORIES.map((cat) => {
+      const items = questionsOf(cat.id);
+      const done = items.filter((item) => progress[item.id]?.correct).length;
+      const seen = items.filter((item) => progress[item.id]).length;
+      return { cat, total: items.length, seen, done };
+    }),
+    [progress],
+  );
+  const wrongQuestions = useMemo(
+    () => wrongList.map((id) => QUIZ_BANK.find((item) => item.id === id)).filter((item): item is QuizQuestion => Boolean(item)),
+    [wrongList],
+  );
+  /** 当前分类下错题本还剩几道（按钮上要显示这个数，不是全局的） */
+  const scopedWrong = useMemo(
+    () => wrongQuestions.filter((item) => scope === "all" || item.category === scope).length,
+    [wrongQuestions, scope],
+  );
+
+  const scopeLabel = scope === "all" ? "全部分类" : QUIZ_CATEGORIES.find((c) => c.id === scope)?.name ?? "";
+
+  return (
+    <div className="min-h-screen bg-gradient-tech bg-tech-grid px-4 py-8 sm:px-6">
+      <div className="mx-auto max-w-4xl">
+        {/* ── 标题 + 总成绩 ── */}
+        <div className="mb-6 flex flex-wrap items-end justify-between gap-5">
+          <div>
+            <p className="mb-2 font-mono text-xs tracking-[0.24em] text-neon-cyan">OPS CENTER / QUIZ MODE</p>
+            <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">刷题训练</h1>
+            <p className="mt-2 max-w-2xl text-sm text-muted-foreground">四选一，选完立刻看解析 —— 题面里的文件都能在模拟机器上 cat 到，答错了点「去这关练」就能上手敲一遍。</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge className="badge-tech">{`${QUIZ_BANK.length} 题 · ${QUIZ_CATEGORIES.length} 类`}</Badge>
+            <Badge variant="outline" className="border-border font-mono text-[10px]">练过 {stats.answered} 题 · 正确率 {stats.attempts ? Math.round(stats.accuracy * 100) : 0}%</Badge>
+            <Badge variant="outline" className="border-amber-400/30 font-mono text-[10px] text-amber-300">错题 {stats.wrong}</Badge>
+          </div>
+        </div>
+
+        {/* ── 分类 chips ── */}
+        <div className="mb-3 flex flex-wrap gap-1.5">
+          <button
+            type="button"
+            onClick={() => goto("all", mode)}
+            className={`border px-2.5 py-1 text-xs transition-colors ${scope === "all" ? "border-neon-cyan/60 bg-neon-cyan/10 text-neon-cyan" : "border-border bg-card/60 text-muted-foreground hover:text-foreground"}`}
+          >
+            全部 {QUIZ_BANK.length}
+          </button>
+          {[...QUIZ_CATEGORIES].sort((a, b) => a.tier - b.tier).map((cat) => (
+            <button
+              key={cat.id}
+              type="button"
+              onClick={() => goto(cat.id, mode)}
+              className={`border px-2.5 py-1 text-xs transition-colors ${scope === cat.id ? "border-neon-cyan/60 bg-neon-cyan/10 text-neon-cyan" : "border-border bg-card/60 text-muted-foreground hover:text-foreground"}`}
+            >
+              {cat.icon} {cat.name} {questionsOf(cat.id).length}
+            </button>
+          ))}
+        </div>
+
+        {/* ── 出题方式 ── */}
+        <div className="mb-6 flex flex-wrap items-center gap-2">
+          <Button size="sm" variant={mode === "all" ? "default" : "outline"} className={mode === "all" ? "btn-tech" : "btn-tech-outline"} onClick={() => goto(scope, "all")}>顺次全刷</Button>
+          <Button size="sm" variant={mode === "random" ? "default" : "outline"} className={mode === "random" ? "btn-tech" : "btn-tech-outline"} onClick={() => goto(scope, "random")}>随机 {RANDOM_SIZE} 题</Button>
+          <Button size="sm" variant={mode === "basics" ? "default" : "outline"} className={mode === "basics" ? "btn-tech" : "btn-tech-outline"} onClick={() => goto("all", "basics")}>🎓 基础理论专卷（{QUIZ_BANK.filter((item) => BASIC_CATEGORIES.includes(item.category)).length} 题）</Button>
+          <Button size="sm" variant={mode === "wrong" ? "default" : "outline"} className={mode === "wrong" ? "btn-tech" : "btn-tech-outline"} onClick={() => goto(scope, "wrong")}>只刷错题（{scopedWrong}）</Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="text-muted-foreground"
+            onClick={() => {
+              setIndex(0);
+              setPicked(null);
+              setSession({});
+              setDeck((prev) => [...prev]);
+            }}
+          >
+            ↻ 重新开始
+          </Button>
+          <span className="font-mono text-[11px] text-muted-foreground">键盘 1-4 或 A-D 选择，Enter 下一题</span>
+        </div>
+
+        {/* ── 本轮进度 ── */}
+        {deck.length > 0 && (
+          <div className="mb-4 border border-border bg-card/60 p-3">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-3 font-mono text-[11px] text-muted-foreground">
+              <span>{scopeLabel} · {mode === "wrong" ? "错题本" : mode === "random" ? `随机 ${RANDOM_SIZE} 题` : mode === "basics" ? "基础理论专卷" : "顺次全刷"} · 第 {Math.min(index + 1, deck.length)} / {deck.length} 题</span>
+              <span><span className="text-neon-green">对 {right}</span> <span className="text-border">|</span> <span className="text-red-400">错 {answered - right}</span></span>
+            </div>
+            <Progress value={(Math.min(index, deck.length) / deck.length) * 100} className="h-1 bg-secondary [&>div]:bg-neon-cyan" />
+          </div>
+        )}
+
+        {/* ── 题目本体 ── */}
+        {current && (
+          <Card className="card-tech">
+            <CardHeader className="pb-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant="outline" className="border-neon-cyan/30 font-mono text-[10px] text-neon-cyan">{current.id.toUpperCase()}</Badge>
+                <Badge variant="outline" className="border-border font-mono text-[10px] text-muted-foreground">
+                  {QUIZ_CATEGORIES.find((c) => c.id === current.category)?.icon} {QUIZ_CATEGORIES.find((c) => c.id === current.category)?.name}
+                </Badge>
+                {progress[current.id] && (
+                  <span className="font-mono text-[10px] text-muted-foreground">历史：对 {progress[current.id].right} / 错 {progress[current.id].wrong}</span>
+                )}
+              </div>
+              <CardTitle className="mt-4 text-lg leading-7">{current.q}</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="space-y-2">
+                {current.options.map((option, i) => {
+                  const isRight = i === current.answer;
+                  const isPicked = i === picked;
+                  const revealed = picked !== null;
+                  const tone = !revealed
+                    ? "border-border bg-background/60 hover:border-neon-cyan/50 hover:bg-neon-cyan/5"
+                    : isRight
+                      ? "border-neon-green/60 bg-neon-green/10"
+                      : isPicked
+                        ? "border-red-500/60 bg-red-500/10"
+                        : "border-border bg-background/40 opacity-60";
+                  return (
+                    <button
+                      key={option}
+                      type="button"
+                      disabled={revealed}
+                      onClick={() => pick(i)}
+                      className={`flex w-full items-start gap-3 border p-3 text-left text-sm transition-colors ${tone}`}
+                    >
+                      <span className={`mt-px flex h-5 w-5 shrink-0 items-center justify-center border font-mono text-[10px] ${revealed && isRight ? "border-neon-green/60 text-neon-green" : revealed && isPicked ? "border-red-500/60 text-red-400" : "border-border text-muted-foreground"}`}>{LETTERS[i]}</span>
+                      <span className="leading-6">{option}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {picked !== null && (
+                <div className={`mt-4 border p-3 ${picked === current.answer ? "border-neon-green/40 bg-neon-green/5" : "border-red-500/40 bg-red-500/5"}`}>
+                  <p className={`mb-2 font-mono text-xs ${picked === current.answer ? "text-neon-green" : "text-red-400"}`}>
+                    {picked === current.answer ? "✓ 答对了" : `✗ 答错了 —— 正确答案是 ${LETTERS[current.answer]}`}
+                  </p>
+                  <p className="text-sm leading-7 text-muted-foreground">{current.explain}</p>
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    {current.level !== undefined && (
+                      <Link href={`/lab?platform=linux&mode=quest&level=${current.level}`}>
+                        <Button size="sm" variant="outline" className="btn-tech-outline">去第 {current.level} 关练 →</Button>
+                      </Link>
+                    )}
+                    {current.file && (
+                      <Link href="/lab?platform=linux&mode=sandbox">
+                        <Button size="sm" variant="outline" className="btn-tech-outline">在沙盒里 cat <code className="ml-1 font-mono text-[11px]">{current.file}</code></Button>
+                      </Link>
+                    )}
+                    <Button size="sm" className="btn-tech" onClick={next}>下一题 →</Button>
+                  </div>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        )}
+
+        {/* ── 空卷：错题本刷干净了、或者分类下没题 ── */}
+        {empty && (
+          <Card className="card-tech">
+            <CardHeader><CardTitle className="text-lg">{mode === "wrong" ? "错题本是空的 🎉" : "这个范围里没有题"}</CardTitle></CardHeader>
+            <CardContent className="space-y-4">
+              <p className="text-sm leading-6 text-muted-foreground">
+                {mode === "wrong"
+                  ? "当前范围下没有答错的题 —— 换成「顺次全刷」接着练，或者去闯关大厅把学到的敲一遍。"
+                  : "换个分类试试。"}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" className="btn-tech" onClick={() => goto(scope, "all")}>顺次全刷 →</Button>
+                <Button size="sm" variant="outline" className="btn-tech-outline" onClick={() => goto("all", "random")}>随机 20 题</Button>
+                <Link href="/challenges"><Button size="sm" variant="ghost" className="text-muted-foreground">去闯关大厅 →</Button></Link>
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
+        {/* ── 本轮结算 ── */}
+        {finished && (
+          <Card className="card-tech">
+            <CardHeader><CardTitle className="text-lg">本轮结束 —— {scopeLabel} · 对 {right} / {answered}，正确率 {answered ? Math.round((right / answered) * 100) : 0}%</CardTitle></CardHeader>
+            <CardContent className="space-y-4">
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" className="btn-tech" onClick={() => goto(scope, "random")}>再来 20 题 →</Button>
+                <Button size="sm" variant="outline" className="btn-tech-outline" onClick={() => goto(scope, "all")}>顺次重刷这个分类</Button>
+                <Link href="/challenges"><Button size="sm" variant="ghost" className="text-muted-foreground">去闯关大厅动手练 →</Button></Link>
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
+        {/* ── 错题本 ── */}
+        {wrongQuestions.length > 0 && (
+          <Card className="card-tech mt-6">
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base">错题本（{wrongQuestions.length}）</CardTitle>
+              <p className="text-xs text-muted-foreground">答对一次就自动出本；想马上再练一遍就点「只刷错题」。</p>
+            </CardHeader>
+            <CardContent>
+              <div className="space-y-2">
+                {wrongQuestions.slice(0, 30).map((item) => (
+                  <div key={item.id} className="flex flex-wrap items-start justify-between gap-3 border border-border bg-background/40 p-3">
+                    <div className="min-w-0 flex-1">
+                      <p className="font-mono text-[10px] text-muted-foreground">{item.id.toUpperCase()} · {QUIZ_CATEGORIES.find((c) => c.id === item.category)?.name}</p>
+                      <p className="mt-1 text-sm leading-6">{item.q}</p>
+                      <p className="mt-1 text-xs text-neon-green">✓ {item.options[item.answer]}</p>
+                    </div>
+                    {item.level !== undefined && (
+                      <Link href={`/lab?platform=linux&mode=quest&level=${item.level}`} className="shrink-0">
+                        <Button size="sm" variant="outline" className="btn-tech-outline">第 {item.level} 关</Button>
+                      </Link>
+                    )}
+                  </div>
+                ))}
+                {wrongQuestions.length > 30 && <p className="text-xs text-muted-foreground">…还有 {wrongQuestions.length - 30} 道，点「只刷错题」挨个过。</p>}
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
+        {/* ── 分类掌握度 ── */}
+        <Card className="card-tech mt-6">
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base">分类掌握度</CardTitle>
+            <p className="text-xs text-muted-foreground">「掌握」= 最后一次答对；答错的题会留在错题本里。</p>
+          </CardHeader>
+          <CardContent>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {categoryStats.map(({ cat, total, seen, done }) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => goto(cat.id, "all")}
+                  className="border border-border bg-background/40 p-3 text-left transition-colors hover:border-neon-cyan/40"
+                >
+                  <div className="flex items-center justify-between font-mono text-[11px] text-muted-foreground">
+                    <span>{cat.icon} {cat.name}</span>
+                    <span className={done === total ? "text-neon-green" : ""}>{done} / {total}</span>
+                  </div>
+                  <Progress value={(done / total) * 100} className="mt-2 h-1 bg-secondary [&>div]:bg-neon-cyan" />
+                  <p className="mt-2 text-[11px] leading-5 text-muted-foreground">{cat.blurb}</p>
+                  <p className="mt-1 font-mono text-[10px] text-muted-foreground">做过 {seen} 题</p>
+                </button>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* ── 底部：清成绩（和闯关存档互不影响） ── */}
+        <div className="mt-6 flex flex-wrap items-center gap-3">
+          <Button
+            size="sm"
+            variant="outline"
+            className="border-red-500/40 text-red-400 hover:text-red-300"
+            onClick={() => { resetQuizProgress(); refresh(); setSession({}); }}
+          >
+            🗑 清空刷题成绩
+          </Button>
+          <span className="text-[11px] text-muted-foreground">只清刷题记录（ops-center-quiz-v1），闯关进度一个字节都不动。</span>
+        </div>
+      </div>
+    </div>
+  );
+}

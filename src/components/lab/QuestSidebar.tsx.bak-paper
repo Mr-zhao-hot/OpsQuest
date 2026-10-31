@@ -1,0 +1,240 @@
+"use client";
+
+import { useMemo } from "react";
+import { findGuideItem } from "@/lib/command-guide";
+import { commandNameOf } from "@/lib/step-match";
+import { getCommandInfo } from "@/lib/tab-completion";
+import { isLevelCompleted } from "@/lib/progress";
+import type { ChallengeLevel, PlatformId } from "@/lib/platforms";
+import type { TimelineItem } from "./types";
+
+interface Props {
+  level: ChallengeLevel;
+  platform: PlatformId;
+  completed: string[];
+  revealedHints: string[];
+  onRevealHint: () => void;
+  onFillCommand: (command: string) => void;
+  timeline: TimelineItem[];
+  diagram?: React.ReactNode;
+  /** 当前训练目标里的关卡（Git 用）：只在目标内切换，进度按 √ 标记 */
+  levelPool?: ChallengeLevel[];
+  poolLabel?: string;
+  onSelectLevel?: (levelId: number) => void;
+}
+
+const stars = (level: 1 | 2 | 3 | 4 | 5) => "★".repeat(level) + "☆".repeat(5 - level);
+
+export default function QuestSidebar({
+  level,
+  platform,
+  completed,
+  revealedHints,
+  onRevealHint,
+  onFillCommand,
+  timeline,
+  diagram,
+  levelPool,
+  poolLabel,
+  onSelectLevel,
+}: Props) {
+  const currentStep = level.steps.find((step) => !completed.includes(step.id));
+  const progress = level.steps.length ? (completed.length / level.steps.length) * 100 : 0;
+
+  // 本关会用到的工具：只给「叫什么、干什么」，不给具体语法
+  const tools = useMemo(() => {
+    const seen = new Set<string>();
+    return level.steps
+      .map((step) => commandNameOf(step.command))
+      .filter((name) => name && !seen.has(name) && seen.add(name))
+      .map((name) => ({
+        name,
+        desc: findGuideItem(platform, name)?.desc.split("；")[0] || getCommandInfo(name, platform) || "",
+      }));
+  }, [level, platform]);
+
+  // 速查：只有学生主动展开时才看到语法
+  const cheats = useMemo(
+    () => tools.map((tool) => ({ ...tool, item: findGuideItem(platform, tool.name) })),
+    [tools, platform],
+  );
+
+  // 训练目标内的通关进度（只有 Git 选了目标才有）
+  const poolProgress = useMemo(() => {
+    if (!levelPool?.length) return null;
+    const done = levelPool.filter((item) => isLevelCompleted(platform, item.id)).length;
+    return { done, total: levelPool.length };
+  }, [levelPool, platform]);
+
+  return (
+    <aside className="lab-side">
+      {/* ── 关卡信息 ── */}
+      <div className="lab-panel" style={{ animation: "labFadeUp .45s ease backwards" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <span style={{ fontSize: 34, lineHeight: 1 }}>{level.icon}</span>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 11, color: "var(--lab-dim)", letterSpacing: ".08em" }}>
+              MISSION {String(level.id).padStart(2, "0")} · <span style={{ color: "var(--lab-amber)" }}>{stars(level.difficulty)}</span>
+            </div>
+            <h1 style={{ fontSize: 19, fontWeight: 700, marginTop: 2 }}>{level.title}</h1>
+          </div>
+        </div>
+        <p style={{ marginTop: 10, fontSize: 12.5, lineHeight: 1.75, color: "var(--lab-dim)" }}>{level.subtitle}</p>
+
+        <div style={{ marginTop: 12, fontSize: 11.5, color: "var(--lab-dim)", marginBottom: 6 }}>🧰 本关会用到这些工具（怎么用自己想，想不起来看下面速查）</div>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+          {tools.map((tool) => (
+            <span key={tool.name} className="lab-chip"><b>{tool.name}</b>{tool.desc ? `　${tool.desc}` : ""}</span>
+          ))}
+        </div>
+      </div>
+
+      {/* ── 训练目标内的关卡列表（Git：只列这个目标的关，进度按目标算） ── */}
+      {levelPool && poolProgress && (
+        <div className="lab-panel" style={{ animation: "labFadeUp .45s ease .02s backwards" }}>
+          <div className="lab-panel-head">
+            <span>🎯 {poolLabel || "训练目标"} · 关卡</span>
+            <span><b>{poolProgress.done}</b> / {poolProgress.total}</span>
+          </div>
+          <div className="lab-pool">
+            {levelPool.map((item) => {
+              const done = isLevelCompleted(platform, item.id);
+              const active = item.id === level.id;
+              return (
+                <button
+                  key={item.id}
+                  className={`lab-pool-row ${active ? "is-active" : ""} ${done ? "is-done" : ""}`}
+                  onClick={() => onSelectLevel?.(item.id)}
+                >
+                  <span className="ck">{done ? "✓" : String(item.id).padStart(2, "0")}</span>
+                  <span className="ttl">{item.title}</span>
+                  <span className="st">{active ? "当前" : done ? "已通关" : `${item.steps.length} 步`}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* ── 任务清单 ── */}
+      <div className="lab-panel" style={{ animation: "labFadeUp .45s ease .05s backwards" }}>
+        <div className="lab-panel-head">
+          <span>🎯 任务清单</span>
+          <span><b>{completed.length}</b> / {level.steps.length}</span>
+        </div>
+        <div className="lab-progress" style={{ marginBottom: 12 }}><div style={{ width: `${progress}%` }} /></div>
+
+        {level.steps.map((step, index) => {
+          const isDone = completed.includes(step.id);
+          const isCurrent = step.id === currentStep?.id;
+          const hintRevealed = revealedHints.includes(step.id);
+          const state = isDone ? "is-done" : isCurrent ? "is-current" : "is-upcoming";
+          return (
+            <div key={step.id} className={`lab-task ${state}`} style={{ animationDelay: `${index * 0.05}s` }}>
+              <div className="lab-task-box">✓</div>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div className="lab-task-title">
+                  <span className="lab-task-num">{String(index + 1).padStart(2, "0")}　</span>
+                  {step.title}
+                  {isDone && <span className="lab-task-state is-done">已完成</span>}
+                  {isCurrent && <span className="lab-task-state is-now">正在做</span>}
+                  {hintRevealed && !isDone && <span style={{ marginLeft: 6, fontSize: 11, color: "var(--lab-amber)" }}>看过提示</span>}
+                </div>
+
+                {/* 每一步都写清楚「做什么」和「做完看到什么」—— 不用等变成当前步才看得见 */}
+                <div className="lab-task-line">
+                  <span className="tag">要做</span>
+                  <span className="txt">{step.prompt}</span>
+                </div>
+
+                {step.check && (
+                  <div className="lab-task-line is-check">
+                    <span className="tag">看到</span>
+                    <span className="txt">{step.check}</span>
+                  </div>
+                )}
+
+                {/* 要照抄进 vim 的内容：题面里写的「右边这段」就是它。
+                    这不是答案（答案是怎么把 vim 用起来），所以不藏在提示里，
+                    和「要做 / 看到」一样始终可见 —— 不然学生得靠猜配置写什么 */}
+                {(step.vimAppend || step.vimSubstitute) && (
+                  <div className="lab-config-block">
+                    <span className="tag">{step.vimSubstitute ? "⌨ vim 命令模式里敲这一条" : "📄 按 i 进插入模式，把下面这段敲进去"}</span>
+                    <pre>{step.vimSubstitute || step.vimAppend}</pre>
+                  </div>
+                )}
+
+                {isCurrent && (
+                  <>
+                    {hintRevealed ? (
+                      <>
+                        <div className="lab-hint-box">
+                          💡 参考写法：<span className="lab-kbd">{step.hint || step.command}</span>
+                          <div style={{ marginTop: 6, color: "#b99a3d" }}>看提示不丢人，但先试着理解每个参数在做什么，再自己敲一遍。</div>
+                        </div>
+                        {step.pagerKeys?.length ? (
+                          // 分页器的快捷键不经过命令行，「填入终端」会填出一句错命令 —— 改成把要按的键列出来
+                          <div className="lab-hint-box">
+                            在分页器里直接按：{step.pagerKeys.map((key) => (
+                              <span key={key} className="lab-kbd">{key === " " ? "空格" : key.startsWith("/") ? `${key} ⏎` : key}</span>
+                            ))}
+                            <div style={{ marginTop: 6, color: "#b99a3d" }}>这些键不用回车、也不进命令行 —— 分页器开着的时候，键盘就归它了。</div>
+                          </div>
+                        ) : (
+                          <div className="lab-ask" style={{ display: "flex", gap: 8 }}>
+                            <button className="lab-btn-fill" onClick={() => onFillCommand(step.command)}>填入终端（再自己确认）→</button>
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <div className="lab-ask">
+                        <button className="lab-btn-hint" onClick={onRevealHint}>💡 卡住了？看提示</button>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* ── 效果时间线 ── */}
+      <div className="lab-panel" style={{ animation: "labFadeUp .45s ease .1s backwards" }}>
+        <div className="lab-panel-head"><span>✨ 效果时间线 · 你刚刚实现了什么</span></div>
+        <div className="lab-effects">
+          {timeline.length ? timeline.map((item) => (
+            <div key={item.id} className={`lab-effect ${item.hit ? "is-hit" : ""}`}>
+              <div><b>$</b> <span className="lab-code">{item.command}</span></div>
+              <div>{item.effect}</div>
+            </div>
+          )) : <div className="lab-empty">每敲一条命令，这里都会记录它真正改变了什么…</div>}
+        </div>
+      </div>
+
+      {/* ── 折叠：本关速查 ── */}
+      <div className="lab-panel">
+        <details className="lab-fold">
+          <summary><span>📖 本关命令速查（想不起来再展开）</span><span>＋</span></summary>
+          <div style={{ paddingBottom: 4 }}>
+            {cheats.map(({ name, item }) => (
+              <div key={name} className="lab-man-item">
+                <div className="mc">$ {item?.cmd || name}</div>
+                <div className="md">{item?.desc || getCommandInfo(name, platform) || ""}</div>
+                {item?.example && <div className="me">例：{item.example}</div>}
+              </div>
+            ))}
+          </div>
+        </details>
+      </div>
+
+      {/* ── 系统状态图：常驻显示，不再折叠 —— 命令改了哪一块，当场就能看见 ── */}
+      {diagram && (
+        <div className="lab-panel" style={{ animation: "labFadeUp .45s ease .12s backwards" }}>
+          <div className="lab-panel-head"><span>🔍 系统状态图 · 命令到底改了什么</span></div>
+          <div style={{ paddingTop: 4 }}>{diagram}</div>
+        </div>
+      )}
+    </aside>
+  );
+}

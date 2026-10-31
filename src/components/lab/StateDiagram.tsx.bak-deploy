@@ -1,0 +1,290 @@
+"use client";
+
+import type { ShellState, PlatformId } from "@/lib/platforms";
+import { getNode, pathToDisplay, modeToString, listDir } from "@/lib/linux-fs";
+
+interface Props {
+  state: ShellState;
+  focus: string;
+  platform: PlatformId;
+}
+
+function Zone({ active, children, title, className = "" }: { active: boolean; children: React.ReactNode; title: string; className?: string }) {
+  return (
+    <div className={`rounded-lg border p-3 transition-all duration-300 ${active ? "border-[#00aaff] bg-[#00aaff08] shadow-[0_0_20px_rgba(0,170,255,0.1)]" : "border-[#1a1a2e] bg-[#050508]"} ${className}`}>
+      <div className={`text-[10px] font-mono mb-2 ${active ? "text-[#00aaff]" : "text-[#333]"}`}>{title}</div>
+      <div className="font-mono text-[11px] leading-relaxed">{children}</div>
+    </div>
+  );
+}
+
+/** 三套防火墙工具的说法不一样，但底下是同一张内核规则表 —— 这张图就是要让学生看见这件事 */
+function FirewallZone({ state }: { state: ShellState }) {
+  const fw = state.firewall;
+  if (!fw) return <div className="text-[#333]">无防火墙数据</div>;
+
+  const listeners = state.listeners || [];
+
+  // 按规则「从哪来」分色：ufw 蓝、iptables 橙、firewalld 绿
+  const originColor: Record<string, string> = { ufw: "#00aaff", iptables: "#ffaa00", firewalld: "#00ff88" };
+
+  // runtime 是「现在在内核里」，permanent 是「重启后还在」—— 两回事，必须分开标
+  function persistTag(rule: { runtime: boolean; permanent: boolean }) {
+    if (rule.runtime && rule.permanent) return { text: "生效·永久", color: "#00ff88" };
+    if (rule.runtime) return { text: "生效·重启丢", color: "#ffaa00" };
+    return { text: "未生效·已落盘", color: "#ff6666" };
+  }
+
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+        <span className={fw.enabled ? "text-[#00ff88]" : "text-[#ff6666]"}>
+          {fw.enabled ? "● 内核在挡" : "○ 没在挡"}
+        </span>
+        <span className="text-[#888]">
+          默认入站 <span className={fw.defaultIncoming === "deny" ? "text-[#ff4444]" : "text-[#ffaa00]"}>{fw.defaultIncoming.toUpperCase()}</span>
+        </span>
+        <span className="text-[#888]">
+          出站 <span className="text-[#00ff88]">{fw.defaultOutgoing.toUpperCase()}</span>
+        </span>
+      </div>
+
+      <div className="flex flex-wrap gap-x-3 gap-y-1">
+        <span className="text-[#888]">端口在听：</span>
+        {listeners.length ? listeners.map((l) => (
+          <span key={`${l.proto}${l.port}`} className="text-[#ccc]">
+            {l.proto}/{l.port}<span className="text-[#555]"> {l.process}</span>
+          </span>
+        )) : <span className="text-[#333]">(没有进程在监听)</span>}
+      </div>
+
+      <div className="border-t border-[#1a1a2e] pt-2">
+        <div className="text-[#888] mb-1">内核规则表 · {fw.rules.length} 条</div>
+        {fw.rules.length ? fw.rules.map((rule, i) => {
+          const tag = persistTag(rule);
+          const label = rule.service ? rule.service : rule.port ? (rule.proto === "any" ? rule.port : `${rule.port}/${rule.proto}`) : "any";
+          return (
+            // 侧栏窄：来源单独占一行，不然 203.0.113.0/24 这种关键网段会被截掉
+            <div key={i} className="border-b border-[#11111f] py-0.5 last:border-0">
+              <div className="flex items-baseline gap-2">
+                <span className={`w-12 shrink-0 ${rule.action === "ALLOW" ? "text-[#00ff88]" : "text-[#ff4444]"}`}>{rule.action}</span>
+                <span className="flex-1 truncate text-[#ccc]">{label}</span>
+                <span className="shrink-0" style={{ color: originColor[rule.origin] || "#888" }}>{rule.origin}</span>
+                <span className="shrink-0" style={{ color: tag.color }}>{tag.text}</span>
+              </div>
+              <div className="pl-14 text-[#666] break-all">来源 {rule.from}</div>
+            </div>
+          );
+        }) : <div className="text-[#333]">(规则表是空的 —— 所有入站都按默认策略走)</div>}
+      </div>
+    </div>
+  );
+}
+
+function FileTree({ state }: { state: ShellState }) {
+  const root = state.linuxFs;
+  if (!root) return <div className="text-[#333]">无文件系统数据</div>;
+
+  const cwd = state.cwd === "~" ? (state.users?.[state.currentUser || "student"]?.home || "/home/student") : state.cwd;
+  const node = getNode(root, cwd);
+  if (!node || node.type !== "dir" || !node.children) return <div className="text-[#333]">目录为空</div>;
+
+  const entries = listDir(node, true, false, false);
+  const displayCwd = pathToDisplay(cwd, state.users?.[state.currentUser || "student"]?.home || "/home/student");
+
+  return (
+    <div>
+      <div className="text-[#00aaff] text-[10px] mb-1">{displayCwd}/</div>
+      {entries.slice(0, 20).map((e, i) => (
+        <div key={i} className={`flex items-center gap-1 ${e.type === "dir" ? "text-[#00aaff]" : e.isHidden ? "text-[#444]" : "text-[#888]"}`}>
+          <span className="w-3 text-center">{e.type === "dir" ? "📁" : e.isHidden ? "·" : "📄"}</span>
+          <span>{e.name}</span>
+          {e.type === "symlink" && <span className="text-[#ffaa00]">→</span>}
+        </div>
+      ))}
+      {entries.length > 20 && <div className="text-[#333] text-[10px]">... 还有 {entries.length - 20} 项</div>}
+    </div>
+  );
+}
+
+function FileContent({ state }: { state: ShellState }) {
+  const root = state.linuxFs;
+  if (!root) return null;
+
+  const cwd = state.cwd === "~" ? (state.users?.[state.currentUser || "student"]?.home || "/home/student") : state.cwd;
+  const node = getNode(root, cwd);
+  if (!node || node.type !== "dir" || !node.children) return null;
+
+  for (const [, child] of node.children) {
+    if (child.type === "file" && child.content) {
+      const lines = child.content.split("\n").slice(0, 8);
+      return (
+        <div>
+          <div className="text-[#00aaff] text-[10px] mb-1">{child.name} ({child.owner}:{child.group} {modeToString(child.mode)})</div>
+          {lines.map((l, i) => (
+            <div key={i} className="text-[#666]">{l || " "}</div>
+          ))}
+          {child.content.split("\n").length > 8 && <div className="text-[#333]">...</div>}
+        </div>
+      );
+    }
+  }
+  return null;
+}
+
+function PermissionInfo({ state }: { state: ShellState }) {
+  const root = state.linuxFs;
+  if (!root) return null;
+  const cwd = state.cwd === "~" ? (state.users?.[state.currentUser || "student"]?.home || "/home/student") : state.cwd;
+  const node = getNode(root, cwd);
+  if (!node) return null;
+  const user = state.currentUser || "student";
+  return (
+    <div className="space-y-1">
+      <div className="text-[#888]">目录: <span className="text-[#ccc]">{pathToDisplay(cwd, state.users?.[user]?.home || "/home/student")}</span></div>
+      <div className="text-[#888]">权限: <span className="text-[#ffaa00]">{modeToString(node.mode)}</span></div>
+      <div className="text-[#888]">所有者: <span className="text-[#ccc]">{node.owner}:{node.group}</span></div>
+      <div className="text-[#888]">用户: <span className={user === "root" ? "text-[#ff4444]" : "text-[#00ff88]"}>{user}</span></div>
+    </div>
+  );
+}
+
+export default function StateDiagram({ state, focus, platform }: Props) {
+  if (platform === "linux") {
+    const pathActive = focus.includes("path") || focus.includes("cd") || focus === "filesystem";
+    const permActive = focus.includes("permission") || focus.includes("chmod") || focus.includes("chown") || focus === "identity" || focus === "file";
+    const sysActive = focus.includes("service") || focus.includes("disk") || focus.includes("process") || focus.includes("network") || focus === "system";
+    const fwActive = focus.includes("firewall") || focus.includes("ufw") || focus.includes("iptables") || focus.includes("network");
+
+    return (
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+        <Zone active={pathActive} title="📁 文件系统">
+          <FileTree state={state} />
+        </Zone>
+        <Zone active={permActive} title="🔒 权限 & 内容">
+          <PermissionInfo state={state} />
+          <div className="mt-2 border-t border-[#1a1a2e] pt-2">
+            <FileContent state={state} />
+          </div>
+        </Zone>
+        <Zone active={sysActive} title="⚙ 系统状态">
+          <div className="space-y-1">
+            <div className="text-[#888]">服务:</div>
+            {Object.entries(state.services || {}).map(([name, status]) => (
+              <div key={name} className="flex items-center gap-1">
+                <span className={status === "Running" ? "text-[#00ff88]" : "text-[#ff4444]"}>●</span>
+                <span className="text-[#ccc]">{name}</span>
+                <span className="text-[#555]">{status}</span>
+              </div>
+            ))}
+            {state.mounts && (
+              <>
+                <div className="text-[#888] mt-2">挂载:</div>
+                {Object.entries(state.mounts).map(([mp, m]) => (
+                  <div key={mp} className="text-[#666]">{m.device} → {mp} ({m.usePercent || "-"})</div>
+                ))}
+              </>
+            )}
+          </div>
+        </Zone>
+        <Zone active={fwActive} title="🛡 防火墙 · ufw / iptables / firewalld 共用的一张内核规则表" className="md:col-span-3">
+          <FirewallZone state={state} />
+        </Zone>
+      </div>
+    );
+  }
+
+  if (platform === "git") {
+    const workActive = focus.includes("work") || focus.includes("git-edit");
+    const stageActive = focus.includes("stage") || focus.includes("git-add");
+    const localActive = focus.includes("local") || focus.includes("git-commit");
+    const remoteActive = focus.includes("remote") || focus.includes("git-push");
+    const tracked = Object.keys(state.files);
+    const branches = Object.entries(state.branches || {});
+
+    return (
+      <div>
+        {/* 四个区从左到右就是文件的流向：工作区 →(add)→ 暂存区 →(commit)→ 本地仓库 →(push)→ 远程仓库 */}
+        <div className="lab-flow">
+          <span>工作区</span><i>add →</i>
+          <span>暂存区</span><i>commit →</i>
+          <span>本地仓库</span><i>push →</i>
+          <span>远程仓库</span>
+        </div>
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+          <Zone active={workActive} title={`工作区 · ${tracked.length} 个文件`}>
+            {tracked.length ? tracked.map(f => (
+              <div key={f} className={`lab-diagram-card ${state.modified.includes(f) ? "text-[#ffaa00]" : "text-[#666]"}`}>
+                {state.modified.includes(f) ? "* " : "  "}{f}
+              </div>
+            )) : <div className="text-[#333]">(空)</div>}
+          </Zone>
+          <Zone active={stageActive} title={`暂存区 · ${state.staged.length} 个待提交`}>
+            {state.staged.length ? state.staged.map(f => (
+              <div key={f} className="lab-diagram-card text-[#00ff88]">✓ {f}</div>
+            )) : <div className="text-[#333]">(空 · 用 git add 放进来)</div>}
+          </Zone>
+          <Zone active={localActive} title={`本地仓库 · ${state.commits.length} 次提交`}>
+            <div className="text-[#ffaa00] mb-1">[{state.branch}]</div>
+            {state.commits.length ? state.commits.slice(-3).reverse().map(c => (
+              <div key={c.hash} className="lab-diagram-card text-[#666]">{c.hash.slice(0, 7)} {c.message}</div>
+            )) : <div className="text-[#333]">(还没有提交)</div>}
+            {branches.length > 1 && (
+              <div className="text-[#555] mt-1">分支: {branches.map(([name]) => name).join(", ")}</div>
+            )}
+          </Zone>
+          <Zone active={remoteActive} title="远程仓库">
+            {state.remote
+              ? <div className="text-[#00ff88]">origin → {state.remote}</div>
+              : <div className="text-[#333]">(未配置 · 用 git remote add)</div>}
+            {state.remote && <div className="text-[#555] mt-1">推送: git push -u origin {state.branch}</div>}
+          </Zone>
+        </div>
+      </div>
+    );
+  }
+
+  if (platform === "docker") {
+    return (
+      <div className="grid grid-cols-3 gap-2">
+        <Zone active={focus.includes("images") || focus.includes("docker-build")} title="镜像">
+          {Object.entries(state.images).map(([name, img]) => (
+            <div key={name} className="text-[#00ff88]">{name}:{img.tag}</div>
+          ))}
+          {!Object.keys(state.images).length && <div className="text-[#333]">(无镜像)</div>}
+        </Zone>
+        <Zone active={focus.includes("container")} title="容器">
+          {Object.entries(state.containers).map(([name, c]) => (
+            <div key={name} className={c.status === "running" ? "text-[#00ff88]" : "text-[#ff4444]"}>
+              ● {name} ({c.image}) {c.ports || ""}
+            </div>
+          ))}
+          {!Object.keys(state.containers).length && <div className="text-[#333]">(无容器)</div>}
+        </Zone>
+        <Zone active={focus.includes("network") || focus.includes("volume")} title="网络 & 卷">
+          <div className="text-[#888]">网络: {state.networks.join(", ")}</div>
+          <div className="text-[#888]">卷: {state.volumes.length ? state.volumes.join(", ") : "(无)"}</div>
+        </Zone>
+      </div>
+    );
+  }
+
+  // Windows
+  return (
+    <div className="grid grid-cols-3 gap-2">
+      <Zone active={focus.includes("path") || focus.includes("filesystem")} title="文件系统">
+        <div className="text-[#00aaff]">{state.cwd}</div>
+        {Object.keys(state.files).slice(0, 5).map(f => <div key={f} className="text-[#666]">{f}</div>)}
+      </Zone>
+      <Zone active={focus.includes("service")} title="服务">
+        {Object.entries(state.services).map(([name, s]) => (
+          <div key={name} className={s === "Running" ? "text-[#00ff88]" : "text-[#ff4444]"}>{s === "Running" ? "●" : "○"} {name}</div>
+        ))}
+      </Zone>
+      <Zone active={focus.includes("process") || focus.includes("network")} title="进程 & 网络">
+        <div className="text-[#666]">powershell, explorer, chrome</div>
+        <div className="text-[#888] mt-1">192.168.1.100:80,443,3389</div>
+      </Zone>
+    </div>
+  );
+}
